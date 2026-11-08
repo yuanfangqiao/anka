@@ -69,14 +69,24 @@ class LlmRuntime(Service):
         return Handle()
 
     def stream(self, messages, model='default', **kwargs):
-        """LLM 流式调用 —— 走 waterfall"""
+        """LLM 流式调用 —— 走 waterfall。
+
+        adapter 解析顺序：显式模型前缀 → 通配 '*' → 第一个已注册 adapter。
+        'default' 是 AgentLoop 的“未指定”哨兵，保持旧行为（第一个 adapter），
+        真实对话在 /api/chat 已解析成具体模型 ID。
+        """
         adapter = None
-        for prefix, adp in self.adapters.items():
-            if model.startswith(prefix) or model == 'default':
-                adapter = adp
-                break
-        if adapter is None and self.adapters:
-            adapter = next(iter(self.adapters.values()))
+        target = model or 'default'
+        if target == 'default':
+            adapter = next(iter(self.adapters.values())) if self.adapters else None
+        else:
+            for prefix, adp in self.adapters.items():
+                if prefix != '*' and target.startswith(prefix):
+                    adapter = adp
+                    break
+        if adapter is None:
+            adapter = self.adapters.get('*') or (
+                next(iter(self.adapters.values())) if self.adapters else None)
 
         def inner_call(*_a, **_kw):
             if adapter is None:

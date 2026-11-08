@@ -7,24 +7,46 @@
   #levels { overflow: auto; height: 110px; border: 1px solid #7285a1; }
   #levels p { height: 40px; }
   canvas { width: min(100%, 440px); display: block; height: auto; }
+  #surface { min-height: 100vh; }
+  #card { cursor: pointer; margin-top: 12px; padding: 12px; border: 1px solid #7285a1; }
+  #editor { min-height: 60px; margin-top: 8px; padding: 8px; border: 1px solid #7285a1; }
 </style>
+<div id="surface" data-clicks="0">
 <label>搜索关卡 <input id="search" type="search"></label>
 <input type="password" aria-label="私密字段">
 <div id="levels" aria-label="关卡列表">
   <p>森林</p><p>街道</p><p>港口</p><p>海边</p><p>火山</p><p>村庄</p><p>车站</p>
 </div>
 <button id="start">打开关卡</button>
+<div id="card">打开编辑器</div>
+<div id="editor" contenteditable="true" aria-label="笔记正文" hidden></div>
 <section id="game" hidden>
   <canvas id="board" width="400" height="180" aria-label="左右对比画板"></canvas>
+  <canvas id="overlay" width="400" height="180"
+    style="position:absolute;left:0;top:0;opacity:0;pointer-events:none"></canvas>
   <output id="score">0/1</output>
 </section>
+</div>
 <script>
   const search = document.getElementById('search')
   const start = document.getElementById('start')
   const game = document.getElementById('game')
   const canvas = document.getElementById('board')
   const score = document.getElementById('score')
+  const card = document.getElementById('card')
+  const editor = document.getElementById('editor')
+  const surface = document.getElementById('surface')
   const ctx = canvas.getContext('2d')
+  surface.addEventListener('click', event => {
+    if (event.target === surface) {
+      surface.dataset.clicks = String(Number(surface.dataset.clicks || 0) + 1)
+    }
+  })
+  card.addEventListener('click', () => {
+    editor.hidden = false
+    editor.textContent = ''
+    editor.focus()
+  })
   search.addEventListener('input', () => { start.textContent = '打开' + search.value })
   start.addEventListener('click', () => {
     if (search.value !== '海边') return
@@ -35,6 +57,16 @@
     ctx.fillRect(0, 110, 400, 70)
     ctx.fillStyle = '#ffdb40'
     ctx.fillRect(291, 63, 18, 18)
+  })
+  let strokeMoves = 0
+  canvas.addEventListener('pointerdown', () => { strokeMoves = 0 })
+  canvas.addEventListener('pointermove', event => {
+    if (!event.buttons) return
+    strokeMoves++
+    canvas.dataset.strokeMoves = String(strokeMoves)
+  })
+  canvas.addEventListener('pointerup', () => {
+    if (strokeMoves >= 2) canvas.dataset.stroke = 'ok'
   })
   canvas.addEventListener('click', event => {
     const r = canvas.getBoundingClientRect()

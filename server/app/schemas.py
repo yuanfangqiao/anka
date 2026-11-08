@@ -1,6 +1,6 @@
 """Pydantic 视图模型 —— 与前端 services/api.ts 的契约"""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Health(BaseModel):
@@ -129,15 +129,17 @@ class SessionDetail(BaseModel):
 
 
 class ModelInfo(BaseModel):
-    """TokenHub 模型清单项（M13）"""
+    """OpenAI 兼容模型清单项（M13）"""
     id: str
     name: str
 
 
 class SettingsPayload(BaseModel):
-    """POST /api/settings —— 只写：api_key / default_model / home_app"""
-    api_key: str | None = None
-    default_model: str | None = None
+    """POST /api/settings —— 写入：api_key / base_url / models / default_model / home_app"""
+    api_key: str | None = Field(default=None, max_length=8192)
+    base_url: str | None = Field(default=None, max_length=2048)
+    models: list[ModelInfo] | None = None
+    default_model: str | None = Field(default=None, max_length=160)
     # M17.12：首页应用 id；'' = 清除偏好（跟随默认）
     home_app: str | None = None
 
@@ -147,6 +149,7 @@ class SettingsView(BaseModel):
     models: list[ModelInfo]
     default_model: str
     base_url: str
+    protocol: str = 'openai'
     has_key: bool
     api_key_masked: str | None = None
     # M17.12：首页应用 id（未设置时为 None）
@@ -156,3 +159,103 @@ class SettingsView(BaseModel):
 class ErrorBody(BaseModel):
     error: str
     message: str
+
+
+# ─── 模型服务 v2：多提供方 / 模型 / 能力绑定 ──────────────
+
+class ProviderModel(BaseModel):
+    id: str
+    label: str | None = None
+    modalities: list[str] = []
+    caps: list[str] = []
+    context: int | None = None
+    enabled: bool = True
+    source: str = 'remote'
+    adapter: str = 'openai'
+
+
+class ProviderHealth(BaseModel):
+    status: str = 'unverified'
+    message: str = ''
+    checked_at: str | None = None
+    latency_ms: int | None = None
+
+
+class ProviderView(BaseModel):
+    id: str
+    name: str
+    base_url: str
+    enabled: bool
+    preset: str = ''
+    protocol: str = 'openai'
+    models: list[ProviderModel]
+    health: ProviderHealth
+    has_key: bool
+    api_key_masked: str | None = None
+    managed_by_env: bool = False
+    created_at: float = 0
+
+
+class BindingView(BaseModel):
+    provider_id: str
+    model_id: str
+    provider_name: str = ''
+    model_label: str = ''
+    ref: str
+    available: bool = True
+
+
+class ModelServiceView(BaseModel):
+    providers: list[ProviderView]
+    bindings: dict[str, BindingView]
+    capabilities: list[dict]
+
+
+class ProviderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    base_url: str = Field(max_length=2048)
+    api_key: str | None = Field(default=None, max_length=8192)
+    preset: str | None = Field(default=None, max_length=40)
+    models: list[ProviderModel] | None = None
+
+
+class ProviderUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=60)
+    base_url: str | None = Field(default=None, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=8192)
+    enabled: bool | None = None
+
+
+class ProviderTestPayload(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
+
+
+class ProbePayload(BaseModel):
+    base_url: str = Field(max_length=2048)
+    api_key: str | None = Field(default=None, max_length=8192)
+    model: str | None = Field(default=None, max_length=200)
+
+
+class ProbeResult(BaseModel):
+    ok: bool
+    message: str = ''
+    latency_ms: int | None = None
+    models: list[ProviderModel] = []
+    sample: str | None = None
+
+
+class ManualModelPayload(BaseModel):
+    id: str = Field(min_length=1, max_length=160)
+    label: str | None = Field(default=None, max_length=160)
+    modalities: list[str] | None = None
+
+
+class ModelUpdatePayload(BaseModel):
+    enabled: bool | None = None
+    label: str | None = Field(default=None, max_length=160)
+    modalities: list[str] | None = None
+
+
+class BindingPayload(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=160)

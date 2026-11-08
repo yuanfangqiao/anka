@@ -15,6 +15,13 @@ class Channel:
         self.loop = asyncio.get_running_loop()
         self.queue = asyncio.Queue(maxsize=64)
         self.closed = False
+        self.stopped = asyncio.Event()
+        self.close_code = 4408
+
+    def stop(self, code=4408):
+        self.closed = True
+        self.close_code = code
+        self.stopped.set()
 
     def put(self, payload):
         if self.closed or self.loop.is_closed():
@@ -23,7 +30,9 @@ class Channel:
             if self.closed:
                 return
             if self.queue.full():
-                self.closed = True
+                if payload.get('payload', {}).get('type') in ('pvp-state', 'player'):
+                    return
+                self.stop()
                 return
             self.queue.put_nowait(payload)
         try:
@@ -73,34 +82,55 @@ class RoomBus:
                     hello.get('protocol') != room['protocol']):
                 await ws.close(4409, '游戏版本不同，请刷新后重新加入')
                 return
-            peers = self.channels.setdefault(rid, {})
-            if pid in peers:
-                await ws.close(4409, '这个玩家已在另一页面连接')
-                return
-            channel = Channel()
-            peers[pid] = channel
             with service.lock:
+                # Recheck membership after awaiting hello. A leave or kick may
+                # have happened while this connection was opening.
+                service, room, pid, expires = access(ws, app, rid)
+                channel = Channel()
+                peers = self.channels.setdefault(rid, {})
+                previous = peers.get(pid)
+                peers[pid] = channel
+                if previous:
+                    previous.stop(4410)
+                now = service.clock()
                 if room['phase'] in ('loading', 'countdown', 'playing', 'reconnecting'):
-                    if hello.get('round') != room['round']:
-                        reset(room, '玩家刷新了页面，请重新准备')
-                room['disconnected'].pop(pid, None)
+                    guest_can_reload = pid != room['host'] and service.definition(app).get('modes')
+                    if hello.get('round') != room['round'] and not guest_can_reload:
+                        reset(room, '房主重新进入了房间，请准备下一局')
                 room['players'][pid]['online'] = True
                 if room['phase'] == 'reconnecting' and all(
                         p['online'] for p in room['players'].values()):
-                    if room['resume_phase'] == 'playing':
-                        room['paused_total'] += service.clock() - room.pop('pause_started', service.clock())
+                    paused = max(0, now - room.pop('pause_started', now))
                     room['phase'] = room['resume_phase']
+                    room['resume_phase'] = ''
+                    if room['phase'] == 'playing':
+                        room['paused_total'] += paused
+                    elif room['phase'] == 'countdown':
+                        room['starts_at'] += paused
+                    elif room['phase'] == 'loading':
+                        room['loading_since'] += paused
                 service.changed(room)
-            sender = asyncio.create_task(self._send(ws, channel))
+                tick(service, room)
+            tasks = [asyncio.create_task(coro) for coro in (
+                self._send(ws, channel),
+                self._receive(ws, service, room, pid, expires, channel),
+                channel.stopped.wait())]
             try:
-                await self._receive(ws, service, room, pid, expires, channel)
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+                if channel.stopped.is_set():
+                    await ws.close(channel.close_code)
             finally:
-                sender.cancel()
-                try:
-                    await asyncio.gather(sender, return_exceptions=True)
-                except asyncio.CancelledError:
-                    pass
-        except (WebSocketDisconnect, asyncio.TimeoutError, asyncio.CancelledError):
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        except asyncio.TimeoutError:
+            try:
+                await ws.close(4408, '连接超时，请重试')
+            except RuntimeError:
+                pass
+        except (WebSocketDisconnect, asyncio.CancelledError, OSError):
             pass
         except (RoomError, ValueError, TypeError, AttributeError, RecursionError, KeyError) as exc:
             try:
@@ -124,12 +154,10 @@ class RoomBus:
                     with self.service.lock:
                         if pid in room['players'] and room['phase'] != 'closed':
                             room['players'][pid].update(online=False, ready=False)
-                            room['disconnected'][pid] = self.service.clock()
                             if room['phase'] in ('playing', 'countdown', 'loading'):
                                 room['pause_started'] = self.service.clock()
                                 room['resume_phase'], room['phase'] = room['phase'], 'reconnecting'
                             self.service.changed(room)
-                    asyncio.create_task(self._expire(room, pid))
 
     async def _send(self, ws, channel):
         while not channel.closed:
@@ -137,7 +165,7 @@ class RoomBus:
             await asyncio.wait_for(ws.send_json(payload), 3)
             if payload['type'] == 'closed':
                 await ws.close(4403, '房间权限已撤销')
-                channel.closed = True
+                return
 
     async def _receive(self, ws, service, room, pid, expires, channel):
         window, count, last_seen = time.monotonic(), 0, time.monotonic()
@@ -145,10 +173,11 @@ class RoomBus:
             with service.lock:
                 tick(service, room)
                 expiry = room['expires'] if pid == room['host'] else expires
-                if (service.clock() >= expiry or room['phase'] == 'closed' or
-                        pid not in room['players'] or room['app'] not in service.definitions):
-                    await ws.close(4403, '房间会话已到期或撤销')
-                    return
+                expired = (service.clock() >= expiry or room['phase'] == 'closed' or
+                           pid not in room['players'] or room['app'] not in service.definitions)
+            if expired:
+                await ws.close(4403, '房间会话已到期或撤销')
+                return
             if time.monotonic() - last_seen > 20:
                 await ws.close(4408, '连接心跳超时')
                 return
@@ -163,7 +192,7 @@ class RoomBus:
                 window, count = time.monotonic(), 0
             count += 1
             if count > 90:
-                fail('rate_limited', '游戏消息过于频繁', 429)
+                continue
             message = json.loads(raw, parse_constant=lambda _: fail('invalid_number', '数值无效'))
             if not isinstance(message, dict):
                 fail('invalid_message', '无效消息')
@@ -171,13 +200,8 @@ class RoomBus:
                 channel.put({'type': 'pong', 'sent': message.get('sent'),
                              'server_time': service.clock()})
             elif message.get('type') == 'game':
-                self.relay(room, pid, message)
+                with service.lock:
+                    if not channel.closed:
+                        self.relay(room, pid, message)
             else:
                 fail('invalid_message', '不支持的连接消息')
-        await ws.close(4408, '连接已关闭或接收过慢')
-
-    async def _expire(self, room, pid):
-        await asyncio.sleep(30)
-        with self.service.lock:
-            if room['phase'] != 'closed' and pid in room['disconnected']:
-                tick(self.service, room)

@@ -2,7 +2,7 @@
 插件：AgentLoop（Service 类 / Consumer）
 
 消费 ctx.llm + ctx.tools，串起一次「对话」。只知道这两个接口，
-不知道 Provider 是 TokenHub 还是 Echo —— 解耦的具体体现。
+不知道 Provider 是真实 OpenAI 兼容服务还是 Echo —— 解耦的具体体现。
 
 function calling 全链路（M13）：
 - 从 ctx.tools.defs() 取工具 schema 传给 LLM

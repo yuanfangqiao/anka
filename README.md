@@ -18,7 +18,7 @@
 
 - **手机形态**（≤768px）：顶部返回/设置 + 内容区 + 底部 dock（笔记 / 对话 / 探索）
 - **桌面形态**（>768px）：左侧竖向侧边栏（插件 / 任务 / 网络 / 工作区）+ 大圆角主窗口（对话框）+ 底部居中 dock（与手机共用）
-- **后端**：FastAPI 承载插件化 Agent 内核（移植自 `reference/cordis-mini`），LLM 走 `llm-tokenhub`（腾讯云 TokenHub，13 模型），无 Key 时自动回退 Echo 假模型
+- **后端**：FastAPI 承载插件化 Agent 内核（移植自 `reference/cordis-mini`），LLM 走 `llm-openai`（OpenAI Chat Completions 兼容，可在设置页改 Base URL / Key / 模型）
 - **前端（PWA）**：manifest + Service Worker，mac / Win / iOS / Android 均可安装，具备离线 App Shell；PWA 只是当前的交付形态，换壳不影响内核
 
 ## 环境要求
@@ -55,7 +55,7 @@ PYTHONPATH=server .venv/bin/python -m unittest discover -s server/tests -v
 ```
 fastapi>=0.112
 uvicorn[standard]>=0.30
-httpx>=0.27        # TokenHub 真实 LLM 流式调用
+httpx>=0.27        # OpenAI 兼容 LLM 流式调用
 ```
 
 ### 前端 `web/package.json`（核心依赖）
@@ -132,9 +132,10 @@ anka/
 
 ## 配置模型
 
-1. 打开「设置」→「模型服务」分区，粘贴 TokenHub API Key（`sk-tp-...`）→「保存」→「测试连通性」
-2. 对话页顶栏下拉切换 13 个模型，选择会即时生效并持久到服务端 `data/system/config/settings.json`
-3. 未配 Key 时对话自动回退 Echo 假模型，不会报错；Key 存 `data/system/config/credentials.json`（只写、不回读明文、不入日志），API 只回脱敏 `sk-tp-***`
+1. 打开「设置」→「模型服务」，填 OpenAI 兼容 Base URL（如 `https://api.deepseek.com`）和 API Key →「保存」
+2. 点「获取模型」拉取 `{Base URL}/models`（也可直接填模型 ID），选默认模型 →「连通性测试」
+3. 默认模型持久到 `data/system/config/settings.json`；Base URL / Key / 模型清单存 `data/system/config/credentials.json`（Key 只写、不回读明文、不入日志，API 只回脱敏值）
+4. 默认端点仍是腾讯云 TokenHub，内置 13 个模型；改成自定义端点后使用该服务实际返回的模型 ID
 
 ## 应用插件的装与卸
 

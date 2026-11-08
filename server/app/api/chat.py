@@ -33,6 +33,15 @@ async def chat(req: ChatRequest, request: Request) -> ChatStarted:
     model = req.model
     if model in (None, '', 'default'):
         model = settings.get_default_model()
+    if not model:
+        raise HTTPException(400, detail={
+            'error': 'no_model',
+            'message': '未配置模型，请到设置 → 模型服务填写 Base URL 并选择模型'})
+    try:
+        model = settings.resolve_model_ref(model)['ref']
+    except ValueError as exc:
+        raise HTTPException(400, detail={
+            'error': 'model_unavailable', 'message': str(exc)}) from exc
 
     owner = peer = lease = broker = None
     if req.web_client_id is not None:
@@ -62,7 +71,7 @@ async def chat(req: ChatRequest, request: Request) -> ChatStarted:
                 session_log.bind(session_id, transient=peer is not None)
                 history = session_log.derive_messages(session_id)
                 options = {'system': web_use.SYSTEM, 'allowed_tools': web_use.TOOLS} if peer else {}
-                agents.run(req.message, max_turns=min(req.max_turns, 24) if peer else req.max_turns,
+                agents.run(req.message, max_turns=min(req.max_turns, 32) if peer else req.max_turns,
                            on_event=run.emit, model=model, history=history, cancel=run.cancel,
                            images=req.images, **options)
                 if peer:

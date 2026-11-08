@@ -407,9 +407,21 @@ function stop() {
 }
 
 /** 供过程面板终止任意 run（不限当前会话） */
-function stopRun(id: string) {
+async function stopRun(id: string) {
   stopWebUseRun(id)
-  api.stopRun(id).catch(() => {})
+  try {
+    await api.stopRun(id)
+  } catch (e) {
+    const status = (e as { status?: number }).status
+    const run = runs.value.find((r) => r.id === id)
+    if (status === 404 && run) {
+      // 服务端已回收：本地按终止收尾，避免残留一个永远点不掉的运行中任务。
+      run.stopped = true
+      finalizeRun(run)
+    } else {
+      toast.err(`终止失败：${(e as Error).message}`)
+    }
+  }
 }
 
 export function useChat() {

@@ -213,7 +213,7 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    // 截屏库为动态 import：显式纳入预构建，避免 dev 态首次触发时
+    // 截屏库随 web-use 静态引入；仍显式预构建，避免 dev 缓存切换时
     // 命中 504 Outdated Optimize Dep（截屏静默失败的环境差异根因）
     include: ['html-to-image'],
   },

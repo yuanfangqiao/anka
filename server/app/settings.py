@@ -4,6 +4,8 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
+
 from dotenv import load_dotenv
 
 # Shell variables take precedence over the optional local development file.
@@ -18,7 +20,7 @@ PLUGIN_CONFIG: dict = {
         'echo_prefix': '[ECHO]',
         'provider': 'echo',
     },
-    'llm-tokenhub': {},
+    'llm-openai': {},
     'tools-runtime': {},
     'tool-bash': {},
     'agent-loop': {},
@@ -87,8 +89,8 @@ SHELL_CONFIG = {
     'mobile_dock_max': int(os.environ.get('MOBILE_DOCK_MAX', '5')),  # 手机 dock 最多可见应用数，超出横滑
 }
 
-# ─── TokenHub 模型服务（M13）──────────────────────────────
-# 凭据 seam：Key 只写存储 + 脱敏视图 + 每次请求解析（轮换下一请求即时生效）
+# ─── OpenAI 兼容模型服务（M13）────────────────────────────
+# 凭据 seam：Base URL / Key / 模型清单只写存储 + 脱敏视图 + 每次请求解析。
 CREDENTIALS_FILE = SYSTEM_CONFIG_DIR / 'credentials.json'
 USER_SETTINGS_FILE = SYSTEM_CONFIG_DIR / 'settings.json'
 
@@ -101,12 +103,16 @@ SYNC_LOG_KEEP = 500          # op-log 保留条数，超出则压缩进快照
 SYNC_MAX_MSG = 256 * 1024    # 单条 WS 入站消息上限（字节）
 SYNC_MAX_POINTS = 2000       # 单笔画点数上限
 
-TOKENHUB_BASE_URL = os.environ.get(
-    'AGENTOS_TOKENHUB_URL',
-    'https://api.lkeap.cloud.tencent.com/plan/v3',
+# 默认端点保持 TokenHub（开箱即用）；设置页可改成任意 OpenAI 兼容服务。
+LEGACY_TOKENHUB_BASE_URL = 'https://api.lkeap.cloud.tencent.com/plan/v3'
+DEFAULT_BASE_URL = (
+    os.environ.get('AGENTOS_OPENAI_BASE_URL')
+    or os.environ.get('AGENTOS_TOKENHUB_URL')
+    or LEGACY_TOKENHUB_BASE_URL
 )
+TOKENHUB_BASE_URL = DEFAULT_BASE_URL  # 旧常量别名，避免外部脚本失效
 
-# 13 个模型 ID，全走同一 OpenAI 兼容端点（Bearer 认证，ID 全小写）
+# 内置模型清单只用于默认 TokenHub 端点；自定义端点通过 GET /models 拉取。
 TOKENHUB_MODELS = [
     {'id': 'tc-code-latest', 'name': 'Auto'},
     {'id': 'deepseek-v4-flash-202605', 'name': 'DeepSeek-V4-Flash 正式版 原厂直供'},
@@ -124,45 +130,80 @@ TOKENHUB_MODELS = [
 ]
 
 DEFAULT_MODEL = os.environ.get('AGENTOS_DEFAULT_MODEL', 'tc-code-latest')
+_LEGACY_MODEL_IDS = {m['id'] for m in TOKENHUB_MODELS}
 
 
-def _model_ids() -> set[str]:
-    return {m['id'] for m in TOKENHUB_MODELS}
-
-
-def get_api_key() -> str | None:
-    """凭据解析：env 优先，credentials.json 兜底。每次请求调用，轮换即时生效。"""
-    env = os.environ.get('AGENTOS_TOKENHUB_KEY')
-    if env:
-        return env
+def _credentials() -> dict:
     try:
         data = json.loads(CREDENTIALS_FILE.read_text(encoding='utf-8'))
-        return data.get('tokenhub_api_key') or None
+        return data if isinstance(data, dict) else {}
     except Exception:
-        return None
+        return {}
 
 
-def set_api_key(value: str) -> None:
-    """只写存储（不回读），写入独立凭据文件。"""
+def _write_credentials(data: dict) -> None:
     CREDENTIALS_FILE.parent.mkdir(parents=True, exist_ok=True)
     CREDENTIALS_FILE.write_text(
-        json.dumps({'tokenhub_api_key': value}, ensure_ascii=False),
-        encoding='utf-8')
+        json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
-def masked_api_key() -> str | None:
-    """脱敏视图：只暴露 sk-tp-**** 形态，绝不回传完整 Key。"""
-    key = get_api_key()
-    if not key:
-        return None
-    if len(key) <= 8:
-        return '****'
-    return f'{key[:6]}...{key[-4:]}'
+def normalize_base_url(value: str) -> str:
+    """校验并规整 OpenAI 兼容端点：只接受 http(s)，不带账号、查询或片段。"""
+    url = str(value or '').strip().rstrip('/')
+    if not url or len(url) > 2048:
+        raise ValueError('Base URL 不能为空且不能超过 2048 字符')
+    parts = urlsplit(url)
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        raise ValueError('Base URL 必须是 http(s) 地址')
+    if parts.username or parts.password:
+        raise ValueError('Base URL 不能包含账号密码')
+    if parts.query or parts.fragment:
+        raise ValueError('Base URL 不能包含查询参数或片段')
+    return url
+
+
+
+def norm_base(value: str) -> str:
+    try:
+        return normalize_base_url(value)
+    except ValueError:
+        return ''
+
+def tokenhub_base() -> str:
+    return norm_base(LEGACY_TOKENHUB_BASE_URL)
+
+def env_base() -> str | None:
+    for name in ('AGENTOS_OPENAI_BASE_URL', 'AGENTOS_TOKENHUB_URL'):
+        value = (os.environ.get(name) or '').strip()
+        if value:
+            return norm_base(value) or None
+    return None
+
+def env_key() -> str | None:
+    for name in ('AGENTOS_OPENAI_KEY', 'AGENTOS_TOKENHUB_KEY'):
+        value = (os.environ.get(name) or '').strip()
+        if value:
+            return value
+    return None
+
+
+def read_credentials() -> dict:
+    """粗粒度读取（含完整 Key）；只在服务端内部使用，绝不直接回传。"""
+    return _credentials()
+
+
+def write_credentials(data: dict) -> None:
+    _write_credentials(data)
+
+
+# ─── 配置路径 ─────────────────────────────────────────────
+PROVIDERS_FILE = SYSTEM_CONFIG_DIR / 'providers.json'
 
 
 def load_user_settings() -> dict:
     try:
-        return json.loads(USER_SETTINGS_FILE.read_text(encoding='utf-8'))
+        data = json.loads(USER_SETTINGS_FILE.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
@@ -173,9 +214,23 @@ def save_user_settings(data: dict) -> None:
         json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
-def get_default_model() -> str:
-    """默认模型：settings.json 持久偏好 → env → 常量兜底（校验 ID 合法）。"""
-    preferred = load_user_settings().get('default_model')
-    if preferred in _model_ids():
-        return preferred
-    return DEFAULT_MODEL
+# ─── 兼容导出：模型服务实现已拆分，settings 继续提供同名入口 ──
+from .model_meta import (  # noqa: E402
+    CAPABILITIES, DEFAULT_PROVIDER_ID, MODALITIES, PROVIDER_SEP, clean_models,
+    infer_caps, infer_modalities, infer_name, mask_key,
+)
+from .providers import (  # noqa: E402
+    create_provider, default_provider_id, delete_provider, get_provider,
+    list_providers, model_ref, provider_api_key, provider_view, split_ref,
+    update_provider,
+)
+from .provider_models import (  # noqa: E402
+    add_provider_model, mark_provider_failure, mark_provider_ok,
+    remove_provider_model, set_provider_health, sync_provider_models,
+    update_provider_model,
+)
+from .model_service import (  # noqa: E402
+    clear_binding, get_api_key, get_base_url, get_default_model, get_models,
+    list_bindings, masked_api_key, resolve_model_ref, set_api_key, set_binding,
+    set_chat_model, set_provider,
+)

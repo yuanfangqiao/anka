@@ -1,14 +1,30 @@
+import { toCanvas } from 'html-to-image'
 import { allowed, rectOf, type Surface } from './dom'
 
 const MAX_EDGE = 1280
 const MAX_BYTES = 1024 * 1024
 
 export type Picture = { blob: Blob; scope: 'canvas' | 'dom'; source: Element;
-  rect: ReturnType<typeof rectOf>; width: number; height: number }
+  rect: ReturnType<typeof rectOf>; sourceRect: ReturnType<typeof rectOf>;
+  width: number; height: number }
 
 function boundedSize(width: number, height: number) {
   const scale = Math.min(1, MAX_EDGE / Math.max(width, height))
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))] as const
+}
+
+function readableCanvas(choices: HTMLCanvasElement[]) {
+  // Quickdraw-style boards often pair the real canvas with a transparent
+  // overlay canvas. Prefer the first one that actually has pixels.
+  for (const el of choices) {
+    try {
+      const ctx = el.getContext('2d', { willReadFrequently: true })
+      if (!ctx) continue
+      const data = ctx.getImageData(0, 0, el.width, el.height).data
+      for (let i = 3; i < data.length; i += 4) if (data[i]) return el
+    } catch { /* tainted canvas: let the caller report the real error */ }
+  }
+  return choices[0]
 }
 
 function encode(canvas: HTMLCanvasElement) {
@@ -39,11 +55,12 @@ export function canvasRect(source: HTMLCanvasElement) {
 export async function capture(view: Surface, scope: unknown, canvasTarget?: Element): Promise<Picture> {
   if (scope === 'canvas') {
     const choices = Array.from(view.root.querySelectorAll('canvas')).filter(el => allowed(view, el) &&
-      el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0)
-    const source = (canvasTarget ?? (choices.length === 1 ? choices[0] : undefined)) as HTMLCanvasElement | undefined
+      el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0) as HTMLCanvasElement[]
+    const source = (canvasTarget ?? readableCanvas(choices)) as HTMLCanvasElement | undefined
     if (!source || source.tagName !== 'CANVAS' || !allowed(view, source) || !source.width || !source.height) {
-      throw Error('没有唯一可读画布，请用观察中的画布 ID 指定目标')
+      throw Error('没有可读画布，请用观察中的画布 ID 指定目标')
     }
+    const sourceRect = rectOf(source)
     const rect = canvasRect(source)
     const [width, height] = boundedSize(source.width, source.height)
     const canvas = document.createElement('canvas')
@@ -56,21 +73,21 @@ export async function capture(view: Surface, scope: unknown, canvasTarget?: Elem
       if (pixels[i] !== 0) { painted = true; break }
     }
     if (!painted) throw Error('画布暂未提供可读画面')
-    return { blob: await encode(canvas), scope: 'canvas', source, rect, width, height }
+    return { blob: await encode(canvas), scope: 'canvas', source, rect, sourceRect, width, height }
   }
 
   const source = view.root
-  const rect = rectOf(source)
-  const clipWidth = Math.floor(Math.min(rect.width, view.doc.documentElement.clientWidth))
-  const clipHeight = Math.floor(Math.min(rect.height, view.doc.documentElement.clientHeight))
+  const sourceRect = rectOf(source)
+  const clipWidth = Math.floor(Math.min(sourceRect.width, view.doc.documentElement.clientWidth))
+  const clipHeight = Math.floor(Math.min(sourceRect.height, view.doc.documentElement.clientHeight))
   if (clipWidth <= 0 || clipHeight <= 0) throw Error('应用没有可导出的可见区域')
+  const rect = { left: sourceRect.left, top: sourceRect.top, width: clipWidth, height: clipHeight }
   const [width, height] = boundedSize(clipWidth, clipHeight)
-  const { toCanvas } = await import('html-to-image')
   const canvas = await toCanvas(source, {
     width: clipWidth, height: clipHeight, canvasWidth: width, canvasHeight: height,
     pixelRatio: 1,
     filter: node => !(node.nodeType === 1 && (node as Element).matches(
       'iframe,[data-web-use-private],input[type=password],[autocomplete="one-time-code"],[autocomplete^="cc-"]')),
   })
-  return { blob: await encode(canvas), scope: 'dom', source, rect, width: canvas.width, height: canvas.height }
+  return { blob: await encode(canvas), scope: 'dom', source, rect, sourceRect, width: canvas.width, height: canvas.height }
 }

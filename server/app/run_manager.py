@@ -37,9 +37,9 @@ class Run:
         self._lock = threading.Lock()
 
     def emit(self, payload: dict) -> None:
-        """worker 线程调用：缓冲 + 广播给全部订阅者。"""
+        """worker 线程调用：缓冲 + 广播给全部订阅者；已终止后丢弃迟到事件。"""
         with self._lock:
-            if len(self.events) >= MAX_BUFFER:
+            if self.done or len(self.events) >= MAX_BUFFER:
                 return
             ev = dict(payload)
             ev['seq'] = len(self.events) + 1
@@ -50,6 +50,29 @@ class Run:
             subs = list(self._subs)
         for q in subs:
             q.put(ev)
+
+    def stop(self) -> bool:
+        """显式终止：立刻广播 stopped + done，worker 在下一个检查点自行停下。
+
+        不能只置 cancel 事件——LLM 请求可能长时间没有 chunk，UI 会一直显示
+        「运行中」且重复点击无效。这里先完成 run，迟到事件由 emit 丢弃。
+        """
+        self.cancel.set()
+        with self._lock:
+            if self.done:
+                return False
+            for kind in ('stopped', 'done'):
+                ev = {'type': kind, 'seq': len(self.events) + 1}
+                self.events.append(ev)
+                if kind == 'done':
+                    self.done = True
+                    self.finished_at = time.time()
+            subs = list(self._subs)
+            events = self.events[-2:]
+        for q in subs:
+            for ev in events:
+                q.put(ev)
+        return True
 
     def subscribe(self, after: int = 0):
         """原子地返回 (重放事件, 现场队列)。

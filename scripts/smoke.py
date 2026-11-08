@@ -8,8 +8,8 @@
  1. bootstrap 后 10 个 infra 插件全部 ACTIVE
  2. ctx.llm / ctx.tools / ctx.agents 服务就位
  3. 一轮对话（tool_call → bash → echo 总结，含 text_delta）
- 3b. TokenHub adapter 已接入（13 模型前缀注册）
- 4. disable llm-runtime → llm-echo / llm-tokenhub / agent-loop / llm-logger 级联 DISPOSED
+ 3b. OpenAI 兼容 adapter 已接入（通配注册）
+ 4. disable llm-runtime → llm-echo / llm-openai / agent-loop / llm-logger 级联 DISPOSED
  5. enable llm-runtime → 全部恢复 ACTIVE，服务重新可用
  6-8. App 插件发现 / 通用数据通道 / 热装卸语义
  9. M14 harness 自我插件开发（scaffold→verify→install→reload→uninstall + 护栏）
@@ -65,7 +65,7 @@ def _run() -> None:
 
     infos = {i.name: i for i in mgr.list_plugins()}
     infra_expected = {
-        'llm-runtime', 'llm-echo', 'llm-tokenhub', 'tools-runtime', 'tool-bash',
+        'llm-runtime', 'llm-echo', 'llm-openai', 'tools-runtime', 'tool-bash',
         'agent-loop', 'llm-logger', 'harness-tools', 'harness-guard', 'session-log',
         'sync-store', 'sync-hub',
     }
@@ -89,23 +89,20 @@ def _run() -> None:
           f'事件序列含 tool_call/tool_result/text_delta（实际 {kinds}）')
     check('[ECHO]' in result, f'回声回复（实际 {result[:40]}...）')
 
-    print('== 3b. TokenHub adapter（M13：注册与解析，不发真实网络请求） ==')
+    print('== 3b. OpenAI adapter（M13：通配注册，不发真实网络请求） ==')
     adapters = mgr.ctx.llm.adapters
-    check('tc-code-latest' in adapters and 'glm-5.3-flash' in adapters,
-          f'13 模型前缀已注册（实际 {len(adapters)} 项）')
-    tokenhub = adapters.get('tc-code-latest')
-    check(tokenhub is not None and all(
-        adapters.get(k) is tokenhub for k in
-        ('deepseek-v4-pro-202606', 'minimax-m3', 'glm-5', 'kimi-k3', 'hy4-preview')),
-        '13 个模型前缀共享同一 TokenHub adapter 实例')
-    check(adapters.get('echo') is not tokenhub, 'echo 与 tokenhub 是不同 adapter')
+    openai = adapters.get('*')
+    check(openai is not None, f"通配 '*' 已注册（实际 {sorted(adapters)}）")
+    check(adapters.get('echo') is not openai, 'echo 与 openai 是不同 adapter')
+    check(not any(k.startswith(('tc-', 'glm-', 'minimax-')) for k in adapters),
+          '内置模型不再逐个注册前缀，统一走通配')
 
     print('== 4. disable llm-runtime（级联） ==')
     res = mgr.disable('llm-runtime')
     check(res.ok and res.state == 'DISPOSED', '目标 DISPOSED')
     # 已安装的 app 插件若 inject llm 也会被级联，故用包含判断
-    check({'llm-echo', 'llm-tokenhub', 'agent-loop', 'llm-logger'} <= set(res.cascaded),
-          f'级联 llm-echo/llm-tokenhub/agent-loop/llm-logger（实际 {res.cascaded}）')
+    check({'llm-echo', 'llm-openai', 'agent-loop', 'llm-logger'} <= set(res.cascaded),
+          f'级联 llm-echo/llm-openai/agent-loop/llm-logger（实际 {res.cascaded}）')
     check(mgr.ctx.get('llm') is None, 'ctx.llm 已摘除')
     listeners = len(mgr.ctx.events._hooks.get('llm/stream', []))
     check(listeners == 1, f'llm/stream 仅剩 session-log 被动监听（实际 {listeners}）')
@@ -113,7 +110,7 @@ def _run() -> None:
     print('== 5. enable llm-runtime（重建） ==')
     res = mgr.enable('llm-runtime')
     check(res.ok and res.state == 'ACTIVE', f'目标恢复 ACTIVE（实际 {res.state} {res.message}）')
-    check({'agent-loop', 'llm-echo', 'llm-tokenhub', 'llm-logger'} <= set(res.cascaded),
+    check({'agent-loop', 'llm-echo', 'llm-openai', 'llm-logger'} <= set(res.cascaded),
           f'级联重建（实际 {res.cascaded}）')
     infos = {i.name: i for i in mgr.list_plugins()}
     check(all(i.state == 'ACTIVE' for i in infos.values() if i.kind != 'page'),
@@ -134,7 +131,8 @@ def _run() -> None:
     check(infos['llm-runtime'].source == 'infra', 'infra 插件 source=infra')
     apps = {a.id: a for a in mgr.apps()}
     check('notes' in apps and 'explore' in apps, f'/api/apps 含 notes/explore（实际 {sorted(apps)}）')
-    check(apps['notes'].entry in ('/plugins/notes/web/index.js', '/plugin-dist/notes/index.js'),
+    entry = apps['notes'].entry.split('?', 1)[0]
+    check(entry in ('/plugins/notes/web/index.js', '/plugin-dist/notes/index.js'),
           f'UI entry URL 正确（实际 {apps["notes"].entry}）')
 
     print('== 7. 通用数据通道 ==')

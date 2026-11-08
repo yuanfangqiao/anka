@@ -99,13 +99,16 @@ try {
     await frame.locator('#score').filter({ hasText: '1/1' }).waitFor()
     assert.equal(await frame.locator('#search').inputValue(), '海边')
     assert.ok(await frame.locator('#levels').evaluate(el => el.scrollTop) > 130)
+    assert.ok((await frame.locator('#editor').innerText()).includes('床前明月光'))
+    assert.equal(await frame.locator('#surface').getAttribute('data-clicks'), '1')
+    assert.equal(await frame.locator('#board').getAttribute('data-stroke'), 'ok')
     assert.equal((await other.request.post(base + '/api/runs/' + run.run_id + '/stop')).status(), 404)
     const sessions = await readdir(path.join(temp, 'data/ai/sessions'))
     assert.ok(sessions.includes(run.session_id + '.jsonl'))
     const history = await readFile(path.join(temp, 'data/ai/sessions', run.session_id + '.jsonl'), 'utf8')
     assert.doesNotMatch(history, /base64|关卡列表|observation-/)
     assert.deepEqual(errors, [])
-    console.log('PASS ' + viewport.width + '×' + viewport.height + '：真实 WSS → iframe 导航、中文输入、滚动、Canvas 画面回传、坐标点击、拒绝旧观察')
+    console.log('PASS ' + viewport.width + '×' + viewport.height + '：真实 WSS → iframe 导航、中文输入、滚动、Canvas 画面回传、坐标点击、拒绝旧观察、可点击卡片、contenteditable 填写、DOM 截图坐标点击与 web_stroke 多笔绘制')
     await context.close()
   }
 } catch (error) {

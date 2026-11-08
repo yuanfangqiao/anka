@@ -21,6 +21,7 @@ const navigation = useAppNavigation()
 const { runs, loadSession, activeSessionId, stopRun } = useChat()
 
 const expanded = ref(false)
+const stopping = ref('')
 const unregisterBack = navigation.registerOverlay({
   canGoBack: () => expanded.value,
   back: () => { expanded.value = false },
@@ -66,6 +67,18 @@ function openChat(run: RunView) {
   if (activeSessionId.value !== run.sessionId) loadSession(run.sessionId)
   void navigation.switchApp('chat')
   expanded.value = false
+}
+
+async function terminate(run: RunView) {
+  if (stopping.value === run.id) return
+  stopping.value = run.id
+  try {
+    await stopRun(run.id)
+  } finally {
+    window.setTimeout(() => {
+      if (stopping.value === run.id) stopping.value = ''
+    }, 1200)
+  }
 }
 
 // 外点收起气泡（胶囊自身豁免）
@@ -139,10 +152,12 @@ onUnmounted(() => document.removeEventListener('pointerdown', onDocPointerDown))
               </button>
               <button
                 type="button"
-                class="flex items-center gap-1 rounded-lg bg-glass px-2.5 py-1.5 text-[11px] text-err transition-all duration-micro hover:brightness-110 active:scale-95 cursor-pointer"
-                @click="stopRun(run.id)"
+                :disabled="stopping === run.id"
+                class="flex items-center gap-1 rounded-lg bg-glass px-2.5 py-1.5 text-[11px] text-err transition-all duration-micro hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                @click="terminate(run)"
               >
-                <Square :size="10" fill="currentColor" /> 终止
+                <Square :size="10" fill="currentColor" />
+                {{ stopping === run.id ? '终止中…' : '终止' }}
               </button>
             </div>
           </section>

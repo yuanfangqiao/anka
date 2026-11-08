@@ -78,7 +78,7 @@ class RoomService:
 
     def view(self, room, pid):
         result = {key: copy.deepcopy(value) for key, value in room.items()
-                  if key not in ('owner', 'disconnected', 'resume_phase')}
+                  if key not in ('owner', 'resume_phase', 'pause_started')}
         result['self'] = pid
         result['server_time'] = self.clock()
         return result
@@ -88,32 +88,52 @@ class RoomService:
             spec = self.definition(app)
             if not spec.get('build'):
                 fail('build_required', '游戏尚未构建，请在插件管理中构建并安装', 409)
+            if character not in spec['characters'] or map_id not in spec['maps']:
+                fail('invalid_selection', '请选择有效的角色和地图')
+            now = self.clock()
             active = [r for r in self.rooms.values() if r['owner'] == username
                       and r['app'] == app and r['phase'] != 'closed']
             for old in active:
+                if old['expires'] <= now:
+                    self._close(old, '房间已到期')
+                    continue
                 if old['phase'] in ('playing', 'loading', 'countdown', 'reconnecting'):
                     fail('active_room', '已有进行中的房间，请先离开原房间', 409)
                 self._close(old, '房主创建了新房间')
-            now = self.clock()
             # Closed rooms retain no capability and can be discarded safely.
             self.rooms = {k: r for k, r in self.rooms.items()
                           if r['phase'] != 'closed' or r['expires'] > now}
             if len(self.rooms) > 1000:
                 fail('capacity', '房间数量已达上限，请稍后重试', 429)
             rid, pid = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-            if character not in spec['characters'] or map_id not in spec['maps']:
-                fail('invalid_selection', '请选择有效的角色和地图')
-            room = dict(id=rid, app=app, code=secrets.token_hex(3).upper(),
+            code = secrets.token_hex(3).upper()
+            room = dict(id=rid, app=app, code=code, name=f'房间 {code}',
                         owner=username, host=pid, phase='lobby', map=map_id,
                         build=spec['build'], protocol=spec['protocol'], revision=0,
                         round='', starts_at=0, paused_total=0, expires=now + PLAYER_TTL,
-                        notice='', disconnected={}, resume_phase='',
-                        rules={'target': 10, 'duration': 180},
+                        notice='', resume_phase='', mode='' if spec.get('modes') else 'versus',
+                        rules={} if spec.get('modes') else {'target': 10, 'duration': 180},
                         players={pid: self.player(pid, name or username, character, 'host')})
             self.rooms[rid] = room
             invite = self.invite(room, pid)
             log.info('room created app=%s room=%s', app, rid)
             return self.view(room, pid), invite
+
+    def current(self, app, username, token):
+        with self.lock:
+            self.definition(app)
+            visitor = self.store.visitor(token, self.clock())
+            if visitor and visitor['app'] == app:
+                room = self.rooms.get(visitor['room'])
+                if room and room['phase'] != 'closed' and visitor['player'] in room['players']:
+                    return self.view(self.room(app, room['id']), visitor['player'])
+            if not username:
+                return None
+            for room in self.rooms.values():
+                if (room['app'] == app and room['owner'] == username and
+                        room['phase'] != 'closed' and room['expires'] > self.clock()):
+                    return self.view(room, room['host'])
+            return None
 
     @staticmethod
     def player(pid, name, character, role):

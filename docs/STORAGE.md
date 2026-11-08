@@ -70,7 +70,7 @@
 | 内容 | 默认位置 | 代码入口 |
 |---|---|---|
 | 系统设置 | data/system/config/settings.json | settings.USER_SETTINGS_FILE |
-| 模型/API 凭据 | data/system/config/credentials.json | settings.CREDENTIALS_FILE |
+| 模型服务配置（Base URL / Key / 模型清单） | data/system/config/credentials.json | settings.CREDENTIALS_FILE |
 | 业务同步库 | data/system/databases/agentos.db | settings.SYNC_DB |
 | 房间邀请与 Share 访客授权 | data/system/databases/rooms.sqlite3 | settings.ROOMS_DB |
 | 插件安装事件及已有投影 | data/system/state/ledger* | settings.LEDGER_FILE / LEDGER_SNAPSHOT |

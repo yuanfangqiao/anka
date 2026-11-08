@@ -69,5 +69,5 @@ async def stop_run(run_id: str, request: Request) -> dict:
     if run is None or (run.owner is not None and run.owner != auth.current_user(request)):
         raise HTTPException(status_code=404, detail={
             'error': 'not_found', 'message': f'run {run_id} 不存在或已回收'})
-    run.cancel.set()
-    return {'ok': True, 'id': run_id, 'active': not run.done}
+    stopped = run.stop()
+    return {'ok': True, 'id': run_id, 'stopped': stopped, 'active': not run.done}

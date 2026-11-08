@@ -3,9 +3,8 @@ import { registry } from '../../registry/appRegistry'
 import { useAppNavigation } from '../../services/navigation'
 import { appRuntime } from '../appRuntime'
 
-const PRIVATE = '[data-web-use-private],input[type=password],input[type=file],[autocomplete="one-time-code"],[autocomplete^="cc-"],[inert],[aria-hidden=true]'
-const CONTROL = 'button,a[href],input:not([type=hidden]),textarea,select,[contenteditable=true],[role=button],[role=link],[role=checkbox],[role=slider],[role=textbox],canvas,[data-web-use-target]'
-const TEXT_INPUT = new Set(['text', 'search', 'email', 'url', 'tel', 'number'])
+export const PRIVATE = '[data-web-use-private],input[type=password],input[type=file],[autocomplete="one-time-code"],[autocomplete^="cc-"],[inert],[aria-hidden=true]'
+
 export const settle = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason)
   const frame = requestAnimationFrame(() => {
@@ -88,75 +87,23 @@ export function rectOf(el: Element) {
   return { left, top, width, height }
 }
 
-export function visible(view: Surface, el: Element) {
+export function styleOf(view: Surface, el: Element) {
+  return view.doc.defaultView!.getComputedStyle(el)
+}
+
+export function visible(view: Surface, el: Element, style?: CSSStyleDeclaration) {
   if (!allowed(view, el)) return false
   const r = el.getBoundingClientRect()
-  const style = view.doc.defaultView!.getComputedStyle(el)
+  const css = style ?? styleOf(view, el)
   return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 &&
     r.left < view.doc.documentElement.clientWidth && r.top < view.doc.documentElement.clientHeight &&
-    style.visibility === 'visible' && style.display !== 'none' && style.opacity !== '0'
+    css.visibility === 'visible' && css.display !== 'none' && css.opacity !== '0'
 }
 
-function label(el: Element) {
-  const input = el as HTMLInputElement
-  return (el.getAttribute('aria-label') || input.labels?.[0]?.textContent ||
-    el.getAttribute('title') || el.getAttribute('placeholder') || el.textContent || '')
-    .replace(/\s+/g, ' ').trim().slice(0, 100)
-}
-
-export function scrollable(el: Element) {
-  const style = el.ownerDocument.defaultView!.getComputedStyle(el)
-  return (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(style.overflowY)) ||
-    (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(style.overflowX))
-}
-
-export function scan(view: Surface) {
-  const elements = new Map<string, Element>()
-  const descriptions: Array<{ id: string; role: string; label: string; editable?: boolean; scrollable?: boolean }> = []
-  const controls = view.root.querySelectorAll(CONTROL)
-  for (let i = 0; i < Math.min(controls.length, 1500) && descriptions.length < 65; i++) {
-    const el = controls[i]
-    if (!visible(view, el) || el.matches(':disabled,[aria-disabled=true]')) continue
-    const id = 'e' + (i + 1)
-    elements.set(id, el)
-    descriptions.push({ id, role: el.getAttribute('role') || el.tagName.toLowerCase(),
-      label: label(el), editable: writable(el) || undefined })
-  }
-  const walk = view.doc.createTreeWalker(view.root, NodeFilter.SHOW_ELEMENT)
-  let el: Node | null = view.root
-  for (let i = 0; el && i < 1800 && descriptions.length < 76; i++, el = walk.nextNode()) {
-    const element = el as Element
-    if (!visible(view, element) || !scrollable(element)) continue
-    const id = 's' + i
-    elements.set(id, element)
-    descriptions.push({ id, role: 'scroll', label: element.getAttribute('aria-label')?.slice(0, 100) || '', scrollable: true })
-  }
-  return { elements, descriptions }
-}
-
-export function visibleText(view: Surface) {
-  const walker = view.doc.createTreeWalker(view.root, NodeFilter.SHOW_TEXT)
-  const lines: string[] = []
-  let length = 0
-  for (let i = 0, node = walker.nextNode(); node && i < 1200 && length < 2200; node = walker.nextNode(), i++) {
-    const value = node.textContent?.replace(/\s+/g, ' ').trim()
-    const el = node.parentElement
-    if (!value || !el || el.closest('script,style,textarea,[contenteditable=true]') || !visible(view, el)) continue
-    const range = view.doc.createRange()
-    range.selectNodeContents(node)
-    const rect = range.getBoundingClientRect()
-    if (!rect.width || !rect.height || !hit(view, (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)) continue
-    const chunk = value.slice(0, 150)
-    lines.push(chunk)
-    length += chunk.length + 1
-  }
-  return lines.join('\n').slice(0, 2200)
-}
-
-export function writable(el: Element) {
-  if (el.matches(':disabled,[readonly],[aria-disabled=true],[aria-readonly=true]')) return false
-  return el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_INPUT.has((el as HTMLInputElement).type)) ||
-    el.getAttribute('contenteditable') === 'true'
+export function scrollable(el: Element, style?: CSSStyleDeclaration) {
+  const css = style ?? el.ownerDocument.defaultView!.getComputedStyle(el)
+  return (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(css.overflowY)) ||
+    (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(css.overflowX))
 }
 
 function topPoint(view: Surface, x: number, y: number) {
@@ -210,37 +157,4 @@ export function feedback(view: Surface, x: number, y: number) {
       { transform: 'translate(-50%, -50%) scale(1.55)', opacity: 0 }], 380)
   } else circle.style.transform = 'translate(-50%, -50%)'
   setTimeout(() => circle.remove(), 380)
-}
-
-export function click(view: Surface, target: Element, x: number, y: number) {
-  const anchor = target.closest('a[href]') as HTMLAnchorElement | null
-  if (anchor && (anchor.target && anchor.target !== '_self' || anchor.hasAttribute('download') ||
-      !['http:', 'https:'].includes(anchor.protocol) || anchor.origin !== location.origin)) {
-    throw Error('网页操作不会打开外部地址、下载或新窗口')
-  }
-  if (target.matches(':disabled,[aria-disabled=true]')) throw Error('目标不可用')
-  feedback(view, x, y)
-  if (target.tagName === 'CANVAS' || typeof (target as HTMLElement).click !== 'function') {
-    const win = view.doc.defaultView as Window & typeof globalThis
-    const init = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y }
-    target.dispatchEvent(new win.PointerEvent('pointerdown', { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1 }))
-    target.dispatchEvent(new win.PointerEvent('pointerup', { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true }))
-    target.dispatchEvent(new win.MouseEvent('click', init))
-  } else (target as HTMLElement).click()
-}
-
-export function fill(view: Surface, el: Element, value: string) {
-  if (!writable(el)) throw Error('目标不是可填写的文字输入框')
-  const win = view.doc.defaultView as Window & typeof globalThis
-  const target = el as HTMLElement
-  target.focus({ preventScroll: true })
-  if (!allowed(view, target)) throw Error('输入框在聚焦时已经变化')
-  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-    const proto = el.tagName === 'INPUT' ? win.HTMLInputElement.prototype : win.HTMLTextAreaElement.prototype
-    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
-    if ((el as HTMLInputElement).value !== value) throw Error('输入框拒绝了指定的值')
-  } else target.textContent = value
-  el.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true,
-    inputType: 'insertReplacementText', data: value }))
-  el.dispatchEvent(new win.Event('change', { bubbles: true }))
 }

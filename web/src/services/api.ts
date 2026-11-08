@@ -77,10 +77,85 @@ export interface SettingsView {
   models: ModelInfo[]
   default_model: string
   base_url: string
+  /** 接入协议；当前仅 OpenAI Chat Completions 兼容 */
+  protocol?: string
   has_key: boolean
   api_key_masked?: string | null
   /** M17.12：首页应用 id（未设置时为 undefined/null） */
   home_app?: string | null
+}
+
+
+// ─── 模型服务 v2：多提供方 / 模型 / 能力绑定 ──────────────
+export interface ProviderModel {
+  id: string
+  label?: string | null
+  modalities: string[]
+  caps: string[]
+  context?: number | null
+  enabled: boolean
+  source: string
+  adapter: string
+}
+
+export interface ProviderHealth {
+  status: string
+  message: string
+  checked_at: string | null
+  latency_ms: number | null
+}
+
+export interface Provider {
+  id: string
+  name: string
+  base_url: string
+  enabled: boolean
+  preset: string
+  protocol: string
+  models: ProviderModel[]
+  health: ProviderHealth
+  has_key: boolean
+  api_key_masked?: string | null
+  managed_by_env: boolean
+  created_at: number
+}
+
+export interface Binding {
+  provider_id: string
+  model_id: string
+  provider_name: string
+  model_label: string
+  ref: string
+  available: boolean
+}
+
+export interface CapabilityMeta {
+  key: string
+  title: string
+  modality: 'text' | 'speech' | 'image' | '3d'
+  hint: string
+}
+
+export interface ModelService {
+  providers: Provider[]
+  bindings: Record<string, Binding>
+  capabilities: CapabilityMeta[]
+}
+
+export interface ProbeResult {
+  ok: boolean
+  message: string
+  latency_ms?: number | null
+  models: ProviderModel[]
+  sample?: string | null
+}
+
+export interface ProviderPayload {
+  name: string
+  base_url: string
+  api_key?: string
+  preset?: string
+  models?: { id: string; label?: string; modalities?: string[]; enabled?: boolean }[]
 }
 
 export interface ConnectionTest {
@@ -210,18 +285,100 @@ export const api = {
       body: JSON.stringify({ method, args }),
       signal: options?.signal,
     }),
-  // M13：TokenHub 模型服务
+  // M13：OpenAI 兼容模型服务
   settings: () => request<SettingsView>('/api/settings'),
-  saveSettings: (payload: { api_key?: string; default_model?: string; home_app?: string }) =>
+  saveSettings: (payload: {
+    api_key?: string
+    base_url?: string
+    models?: ModelInfo[]
+    default_model?: string
+    home_app?: string
+  }) =>
     request<SettingsView>('/api/settings', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  testConnection: (payload: { default_model?: string } = {}) =>
+  /** 拉取 {base_url}/models 并缓存；可带未保存的 base_url / api_key */
+  fetchModels: (payload: { base_url?: string; api_key?: string } = {}) =>
+    request<SettingsView>('/api/settings/models', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testConnection: (payload: {
+    base_url?: string
+    api_key?: string
+    default_model?: string
+  } = {}) =>
     request<ConnectionTest>('/api/settings/test', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // M23：模型服务 v2（多提供方 / 模型 / 能力绑定）
+  modelService: () => request<ModelService>('/api/model-service'),
+  probeProvider: (payload: { base_url: string; api_key?: string; model?: string }) =>
+    request<ProbeResult>('/api/model-service/probe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createProvider: (payload: ProviderPayload) =>
+    request<Provider>('/api/model-service/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProvider: (id: string, payload: {
+    name?: string
+    base_url?: string
+    api_key?: string
+    enabled?: boolean
+  }) =>
+    request<Provider>(`/api/model-service/providers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteProvider: (id: string, force = false) =>
+    request<{ removed: string; unbound: string[] }>(
+      `/api/model-service/providers/${encodeURIComponent(id)}?force=${force ? 'true' : 'false'}`,
+      { method: 'DELETE' },
+    ),
+  testProvider: (id: string, model?: string) =>
+    request<{ ok: boolean; message: string; latency_ms?: number | null; model?: string; status: string }>(
+      `/api/model-service/providers/${encodeURIComponent(id)}/test`,
+      { method: 'POST', body: JSON.stringify({ model }) },
+    ),
+  syncProviderModels: (id: string) =>
+    request<Provider>(`/api/model-service/providers/${encodeURIComponent(id)}/models/sync`, {
+      method: 'POST',
+    }),
+  addProviderModel: (id: string, payload: { id: string; label?: string; modalities?: string[] }) =>
+    request<Provider>(`/api/model-service/providers/${encodeURIComponent(id)}/models`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProviderModel: (id: string, modelId: string, payload: {
+    enabled?: boolean
+    label?: string
+    modalities?: string[]
+  }) =>
+    request<Provider>(
+      `/api/model-service/providers/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
+  deleteProviderModel: (id: string, modelId: string) =>
+    request<{ provider: Provider; unbound: string[] }>(
+      `/api/model-service/providers/${encodeURIComponent(id)}/models/${encodeURIComponent(modelId)}`,
+      { method: 'DELETE' },
+    ),
+  bindCapability: (capability: string, providerId: string, modelId: string) =>
+    request<ModelService>(`/api/model-service/bindings/${encodeURIComponent(capability)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ provider_id: providerId, model_id: modelId }),
+    }),
+  unbindCapability: (capability: string) =>
+    request<ModelService>(`/api/model-service/bindings/${encodeURIComponent(capability)}`, {
+      method: 'DELETE',
+    }),
+
   // M15：会话管理
   sessions: () => request<SessionSummary[]>('/api/sessions'),
   sessionMessages: (id: string) =>

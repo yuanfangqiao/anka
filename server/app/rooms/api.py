@@ -1,7 +1,7 @@
 """Thin HTTP adapters. All lobby/capability business is in the rooms plugin."""
 from fastapi import APIRouter, Request, Response, WebSocket
 from pydantic import BaseModel, Field
-from ..auth import client_ip
+from ..auth import client_ip, current_user
 
 from . import lobby
 from .security import access, check_origin, http_error, hub, member, public_origin
@@ -37,6 +37,15 @@ async def capabilities(app: str, request: Request):
     try:
         spec = hub().definition(app)
         return {key: spec[key] for key in ('protocol', 'build', 'maps', 'characters')}
+    except RoomError as exc:
+        raise http_error(exc)
+
+
+@router.get('/{app}/current')
+async def current(app: str, request: Request, response: Response):
+    try:
+        response.headers['Cache-Control'] = 'no-store'
+        return {'room': hub().current(app, current_user(request), request.cookies.get(COOKIE))}
     except RoomError as exc:
         raise http_error(exc)
 

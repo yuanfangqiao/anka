@@ -18,7 +18,7 @@
 │  api/  health.py  plugins.py  chat.py(M4)                            │
 │  PluginManager ── asyncio.Lock + asyncio.to_thread ──┐ 并发串行化     │
 │  cordis/  Loader · Fiber · Context · Events · Service · Registry     │
-│  plugins/ llm-runtime · llm-echo · llm-tokenhub · tools-runtime ·    │
+│  plugins/ llm-runtime · llm-echo · llm-openai · tools-runtime ·     │
 │           tool-bash · agent-loop · llm-logger · harness-tools ·      │
 │           harness-guard · session-log                                │
 └──────────────────────────────────────────────────────────────────────┘
@@ -51,7 +51,7 @@ anka/
         ├── cordis/               # 移植自 reference/cordis-mini/cordis
         │   ├── context.py  service.py  fiber.py  events.py  loader.py  registry.py
         │   └── PATCHES.md        # 相对原版的每处改动
-        ├── plugins/              # 十个 infra 插件（llm-tokenhub 为真实模型，Echo 为兜底）
+        ├── plugins/              # 十个 infra 插件（llm-openai 为真实模型，Echo 为兜底）
         └── api/  health.py  plugins.py  chat.py
 └── web/                          # 前端
     ├── package.json  vite.config.ts  tsconfig.json  index.html
@@ -126,7 +126,7 @@ MVP 阶段插件只在 `lifespan` 启动时 bootstrap 一次，热路径无 to_t
 |------|------|--------|---------|
 | `llm-runtime` | Service | — | `llm` |
 | `llm-echo` | 函数 | `llm` | —（注册 echo adapter，兜底） |
-| `llm-tokenhub` | 函数 | `llm` | —（注册 13 模型真实 adapter） |
+| `llm-openai` | 函数 | `llm` | —（通配注册 OpenAI 兼容 adapter） |
 | `tools-runtime` | Service | — | `tools` |
 | `tool-bash` | 函数 | `tools` | —（注册 bash 工具） |
 | `agent-loop` | Service | `llm`, `tools` | `agents` |
@@ -136,7 +136,7 @@ MVP 阶段插件只在 `lifespan` 启动时 bootstrap 一次，热路径无 to_t
 | `harness-guard` | 函数 | `tools` | —（`tools/pre-execute` 单调护栏） |
 | `session-log` | 函数 | `tools` | —（append-only 会话日志） |
 
-Fake LLM：`llm-echo` 提供 Echo Adapter，可返回 text 或 tool_call。**新增真实模型只需加一个 `llm-xxx` 插件调 `ctx.llm.register_adapter([...], Adapter())`**，内核零改动——这是「预留 LLM Adapter 接口」的落点（`llm-tokenhub` 即首个实例）。
+Fake LLM：`llm-echo` 提供 Echo Adapter，可返回 text 或 tool_call。**新增真实模型只需加一个 `llm-xxx` 插件调 `ctx.llm.register_adapter([...], Adapter())`**，内核零改动——这是「预留 LLM Adapter 接口」的落点（`llm-openai` 即首个实例）。
 
 ### 3.7 API 契约
 
@@ -161,7 +161,7 @@ GET  /api/runs                    # M17：run 摘要（active 供刷新后重挂
 GET  /api/runs/{id}/stream?after=N  # M17：SSE 重放 after 之后的事件 + 现场续传
 # 事件序：(status.thinking | text_delta | tool_call | tool_result)* → done
 # 断连不取消（后台续跑），重连带 after=游标无重无漏；仅 stop 终止
-POST /api/runs/{id}/stop          # M17：置 cancel，worker 在下一 chunk 处停下
+POST /api/runs/{id}/stop          # M17：立刻广播 stopped/done 并置 cancel；worker 在下一检查点停下
 
 GET  /api/sessions              # M15：会话摘要 [{id,title,updated_at,count}]（日志投影）
 GET  /api/sessions/{id}         # M15：会话气泡历史 [{role,text,tools[]}]
@@ -395,7 +395,7 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 
 - `plugins/rooms.py` 注册可逆的 `rooms` infra Service；实现拆分在 `rooms/` 的
   store/service/lobby/transport/security 模块中。游戏 App 通过 `fiber.effect`
-  注册定义（编译入口、构建号、协议、地图、角色和角色消息白名单），卸载即注销。
+  注册定义（编译入口、构建号、协议、地图、角色、可选模式和角色消息白名单），卸载即注销。
 - `api/rooms` 为薄适配层；最小 `/join` 页面兑换邀请，`/play` 只加载受保护的游戏产物。
   受限访客不进入账号壳、不获得通用 App 调用或文档同步权限；所有身份由服务端推导。
 - 邀请 600 秒、一个客人席位、SQL 事务加服务锁原子兑换；凭证只存哈希。
@@ -403,6 +403,7 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
   SameSite=Lax，HTTPS 下 Secure。创建/兑换限流、Origin 与 WS 消息权限均由宿主执行。
 - 房间状态和连接在单 worker 内存中，能力存储在 `DATA_DIR/system/databases/rooms.sqlite3`；
   房间结束/插件停用撤销权限，服务器重启不恢复活跃比赛。API/访客入口绕过 SW 离线回退。
+- 房间名和玩家 ID 跨回合保持稳定。断线暂停回合并保留席位，同一身份的新连接可替换旧连接。
 - App 自定义构建 recipe 在后端激活前执行；原生入口暂存构建后替换，失败保留旧版本。
   游戏运行时由插件独立 Vite 编译，iframe 只承载渲染和依赖，服务端承担权限边界。
   活跃房间禁止重建；`plugin_catalog.py` 与 `plugin_reloader.py` 分离清单与重载事务。
@@ -410,12 +411,15 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 
 ## 9. 模型接入与自我插件开发（M13/M14）
 
-### 9.1 真实模型（M13：TokenHub）
+### 9.1 真实模型（M23：多提供方 + OpenAI 兼容端点）
 
-- **端点**：13 模型 ID 全走同一 OpenAI 兼容端点 `POST {TOKENHUB_BASE_URL}/chat/completions`，`stream:true` + `tools`，Bearer 认证
-- **adapter seam**：`llm-tokenhub` 逐 chunk 解析 SSE（`delta.content`→`text_delta`、`delta.tool_calls`→`tool_call`），yield 不物化；模型 ID 前缀注册进 `ctx.llm`
-- **凭据 seam**：`get_api_key()` 每次请求解析（env 优先、`credentials.json` 兜底）；`GET /api/settings` 只回脱敏 `sk-tp-***`，`POST` 只写不回读——轮换即时生效，Key 永不回传/入日志
-- **默认模型**：`DEFAULT_MODEL`（`tc-code-latest`）服务端持久于 `settings.json`；前端下拉 localStorage 即时 + `POST /api/settings` 持久
+- **端点**：任意 OpenAI Chat Completions 兼容服务，`POST {base_url}/chat/completions`，`stream:true` + `tools`；有 Key 时带 Bearer 认证
+- **提供方（Provider）**：一组端点 + 凭证的账号级资源，可同时提供多个模态的模型；`providers.json` 存端点 / 模型清单（含模态、能力标签、启用态）/ 健康状态 / `bindings`，`credentials.json` 按 `provider_id` 存 Key。旧版单端点配置在 `providers.json` 不存在时惰性迁移为 `p_default` 提供方 + `chat` 绑定，首次写操作才落盘
+- **能力绑定**：`bindings[capability] = {provider_id, model_id}`，能力固定为 chat / embedding / tts / asr / image_gen / vision / 3d_gen；`POST /api/chat` 的 `model` 可为裸模型 ID（默认提供方，兼容旧数据）或 `p_xxx::model-id`，`resolve_model_ref()` 解析出端点与凭据
+- **管理 API**：`GET/POST /api/model-service`、`/providers/{id}`（PATCH/DELETE）、`/providers/{id}/test`、`/models/sync`、模型增删改、`/bindings/{capability}`；变更广播 `settings-changed`
+- **adapter seam**：`llm-openai` 以通配 `'*'` 注册进 `ctx.llm`，请求时按引用路由到对应提供方；逐 chunk 解析 SSE（`delta.content`→`text_delta`、`delta.tool_calls`→`tool_call`），yield 不物化；401/403/404/429 回写提供方健康状态，成功后自动恢复。流式响应必须先 `read()` 再取错误体（httpx 0.28 的 `StreamError` 继承 `RuntimeError`），429/5xx 在未输出内容前按 `Retry-After` 自动重试（最多 3 次）
+- **凭据 seam**：Key 只写不回读、接口只回 masked；env `AGENTOS_OPENAI_BASE_URL` / `AGENTOS_OPENAI_KEY` 只托管 `p_default`，非默认提供方各自解析；保存前探测只使用本次输入的 Key
+- **默认模型**：`bindings.chat` 是唯一默认对话模型；旧 `settings.json.default_model` 仍可读写（迁移与旧客户端兼容）。模型表里"设为默认"按模态各自生效
 - **function calling**：`ctx.tools.defs()` 返回 OpenAI 工具定义传给 `stream(tools=...)`；assistant 消息含 `tool_calls`，tool 结果带 `tool_call_id`
 
 ### 9.2 自我插件开发（M14：Harness）
@@ -431,7 +435,7 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 - **多会话**：前端持 `session_id`（首轮为空，后端在 `session` 事件下发）；chat worker 起跑前 `session_log.bind()`，同一对话所有轮次写入同一 `sessions/<id>.jsonl`
 - **多轮上下文**：`derive_messages(session_id)` 取最后一条 `request` 的权威 messages，补上其后最终 assistant 回复 → 交给 `agent_loop.run(history=...)`（system 由本轮重新注入，避免重复）
 - **投影**：`session_messages()` 把 OpenAI 格式 messages 转成 UI 气泡（user/assistant 文本 + 工具卡，tool 结果回填到对应 tool_call）
-- **终止**：`cancel`（`threading.Event`）由 chat 层创建；客户端断连时 SSE 生成器 `finally` 置位 → `agent_loop` 在下一 chunk / 下一轮开头返回已产出文本并 emit `stopped`。前端 `AbortController` 断开连接并即时解锁 UI
+- **终止**：`Run.cancel`（`threading.Event`）由 run 持有；`POST /api/runs/{id}/stop` 立即广播 `stopped`/`done` 并置 cancel，worker 在下一检查点停下；客户端断连不取消，重连带 `after` 游标续传
 - **单写者**：日志 append-only，只追加不修改；删除即移除整份文件
 
 ## 7. 关键约束（写代码时必须遵守）
@@ -520,4 +524,5 @@ BLE接入按用户最新要求不扫码：页面已有User/Share身份，显式�
 对话显式选择网页操作，AgentLoop 仅暴露 Web Use 工具。WS 同源登录握手分配窗口凭证，
 POST /api/chat 绑定该窗口并占用单任务租约；浏览器宿主复用导航，执行插件内的受限 DOM 操作。
 操作不经过 SSE 重放；HTTP 按请求接收有上限的图像数据，图片在内存中进入下一轮模型。
-本地插件 DOM、同源 page iframe 和可读 Canvas 的能力边界见 [Web Use](docs/WEB-USE.md)。
+观察器覆盖原生控件、`cursor:pointer` 容器和 `contenteditable`；DOM / Canvas 截图都支持 0–1 坐标点击，
+截图失败不影响元素 ID 操作。本地插件 DOM、同源 page iframe 和可读 Canvas 的边界见 [Web Use](docs/WEB-USE.md)。

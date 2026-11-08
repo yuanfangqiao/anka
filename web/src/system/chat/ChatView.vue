@@ -172,6 +172,7 @@ function segmentsOf(m: ChatMsg): Seg[] {
             aria-label="选择模型"
             @change="selectModel(currentModel)"
           >
+            <option v-if="!models.length" value="" disabled>未配置模型</option>
             <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }}</option>
           </select>
         </BaseCard>

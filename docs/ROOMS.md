@@ -20,7 +20,7 @@
 插件 `backend.entry` 声明 `inject=['rooms']`，在 `fiber.effect` 中调用
 `ctx.rooms.register(app_id, definition_factory)`，返回注销函数。
 definition 提供 `root / entry / build / protocol / maps / characters` 及
-`host_events / guest_events`。游戏规则与战斗实现留在插件。
+`host_events / guest_events`，可声明 `modes` 及各模式规则。游戏规则与战斗实现留在插件。
 
 `rooms` infra 插件提供能力存储、房间状态机与有界 WebSocket 转发；
 HTTP 适配器只校验请求并调用服务。身份从 Cookie 推导，JSON 不能指定自己的角色。
@@ -34,10 +34,11 @@ HTTP 适配器只校验请求并调用服务。身份从 Cookie 推导，JSON �
 | `/play/{app}` | 已登录账号打开游戏；有效访客跳转自身房间 |
 | `/play/{app}/{room}` | 房间成员打开同一份编译游戏 |
 | `POST /api/rooms/{app}` | 已登录账号创建房间 |
+| `GET /api/rooms/{app}/current` | 从当前账号或访客 Cookie 查找原房间和玩家 ID |
 | `POST /api/rooms/{app}/{room}/redeem` | 凭邀请兑换访客 Cookie |
 | `GET /api/rooms/{app}/{room}` | 房间成员读取状态与会话期限 |
 | `POST .../invite` | 房主生成新邀请，旧的未兑换邀请失效 |
-| `POST .../command` | character / map / ready / start / loaded / finished / lobby / kick / leave / close |
+| `POST .../command` | character / map / mode / ready / start / loaded / finished / lobby / kick / leave / close |
 | `WS .../ws` | 校验 Origin、身份、成员关系、构建号、协议及逐消息角色权限 |
 
 WS 首帧为 `{type:'hello', build, protocol:1, round}`。大厅快照由服务端定序；
@@ -48,12 +49,13 @@ WS 首帧为 `{type:'hello', build, protocol:1, round}`。大厅快照由服务�
 ## 房间生命周期
 
 `lobby → loading → countdown → playing → finished → lobby`。
-两人在线并准备后才能开始；修改地图取消双方准备。双方确认相同轮次资源加载后，
+建房时分配固定房间名和玩家 ID。声明多模式的游戏在好友加入后由房主选模式。
+两人在线并准备后才能开始。修改地图或模式取消双方准备。双方确认相同轮次资源加载后，
 以服务端时间倒计时。加载超过 60 秒回大厅。
 
-临时断线保留席位 30 秒，比赛等待连接恢复并扣除等待时间。
-刷新页面不复原整场物理世界，双方回大厅重新准备。房主离线超时关闭房间；
-客人离线超时释放席位并撤销其授权。移除客人后需房主生成新邀请。
+断线保留房间和席位直到会话到期。比赛等待双方恢复连接并扣除等待时间。
+同一玩家的新连接可以替换旧连接。前线对决的访客刷新后可从房主同步当前回合，
+房主重新加载页面后回到原房间大厅。移除访客后需房主生成新邀请。
 
 邀请与访客凭证持久化在 `data/system/databases/rooms.sqlite3`（`ANKA_DATA_DIR` 指定 data 根）；
 活跃房间与连接在内存中，当前按**单实例、单 worker**运行。

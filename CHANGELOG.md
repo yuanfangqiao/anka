@@ -2,6 +2,52 @@
 
 记录每次核心修改。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，最新在上。
 
+## [模型] 修复流式错误被 ResponseNotRead 吞掉 · 2026-11-08
+
+- 现象：Kimi（`api.moonshot.cn`）返回 429 时，聊天里只显示「出错了：Attempted to access streaming response content, without having called `read()`」，真实的限流原因完全丢失。
+- 根因：`llm-openai` 在 `client.stream()` 的非 200 分支直接读 `resp.text`；httpx 要求流式响应先 `read()`，否则抛 `ResponseNotRead`。该异常在 httpx 0.28 继承自 `RuntimeError`（不再是 `HTTPError`），逃过了原有 `except httpx.HTTPError`，冒泡成整轮 run 失败。
+- 修复：错误体先 `read()` 再取 text；429/5xx 在尚未输出任何内容前自动重试（尊重 `Retry-After`，最多 3 次），最终提示带状态码、上游 body 与重试次数；上游状态 / body / request id / 重试全部写入日志。
+- 补强：捕获 `httpx.StreamError` 与未知异常并转成可读回复；SSE 内 `data: {"error": …}` 与「HTTP 200 但零内容」显式提示；请求成功后自动把提供方健康从「限流 / 认证失败」恢复为「已连接」。
+- 验证：本地假上游 7 项用例（429 重试耗尽、429 后恢复、400 直出、500 重试、SSE 错误、空流）；对 mock 429 上游跑通完整 run（事件流为可读文本 + done，无 ResponseNotRead）；全量 86 项后端单测通过。
+
+## [模型] 模型服务 v2：多提供方与能力绑定 · 2026-11-08
+
+- 设置 → 模型服务从「一个端点 + 一个默认模型」改为「应用能力 + 提供方」：对话 / 嵌入 / 语音合成 / 语音识别 / 图像生成 / 图像理解 / 3D 生成 各自绑定到「提供方 · 模型 ID」；一级菜单仍只有「模型服务」一项，模态降级为标签与筛选。
+- 后端新增 `providers.json` 注册表（每个提供方的端点、模型清单、健康状态、bindings），Key 按 `provider_id` 存 `credentials.json`；旧版单端点配置惰性迁移为 `p_default` 提供方 + `chat` 绑定，旧 `/api/settings`、env `AGENTOS_OPENAI_*` 与手工模型 ID 继续兼容。
+- 新增 `/api/model-service`：提供方 CRUD、保存前 `probe`（拉 `/models` + 一次最小对话）、连通性 `test`、`models/sync`、手工模型增删改、能力 `bindings`；模型引用支持 `p_xxx::model-id`，`llm-openai` 按 provider 解析端点与 Key，401/403/404 回写提供方健康状态。
+- 前端：能力台（按模态分组）→ 提供方列表（模态筛选）→ 提供方详情（凭证 / 健康 / 模型表 / 设默认 / 启停）；新增两步添加向导（预设 → 端点与 Key → 探测 → 勾选模型）；移动端沿用控制台钻取返回栈。
+- 安全：保存前探测只使用用户本次输入的 Key，不会回退到已保存的默认 Key（避免把 Key 发到任意端点）。
+- 代码结构：模型服务拆为 `model_meta.py`（元数据）/ `providers.py`（资源）/ `provider_models.py`（模型维护）/ `model_service.py`（绑定与兼容），`settings.py` 保留配置与兼容导出，单文件均 < 300 行。
+- 验证：78 项后端单测通过；`npm run typecheck`、`npm run build` 通过；真实 Chrome 桌面/移动视口完成迁移、连接测试、拉取模型、能力绑定与解绑；真实 DeepSeek 端点 probe/test/sync 通过。
+
+## [Web Use] 白板/画图支持多笔路径 · 2026-11-07
+
+- 定位「只画一个圆」：这次 web-use run 的 24 次 LLM 调用正好用满 `max_turns=24`，原先只有 tap/scroll/fill，没有拖拽或笔画，模型只能用形状工具点击生成一个默认圆，随后反复观察/尝试耗尽预算，最终回复为空。
+- 新增 `web_stroke`：在 `scope=canvas` 的观察图上按 0–1 坐标提交 1–8 笔、每笔 2–64 个点，派发完整 pointerdown/move/up + mouse 事件，支持画笔、形状和直线工具；单次调用可画完整个图案。
+- web-use 的 turn 预算从 24 提到 32；系统提示明确要求「先选画笔 → 观察画布 → 一次规划 4–8 笔」，不要用 tap 逐个摆形状。
+- 验证：web-use 夹具新增画布笔画检查，真实 Chrome 桌面/手机视口通过；后端 66 项单测与 smoke 通过。
+
+## [Run] 后台任务「终止」立即生效 · 2026-11-07
+
+- 根因：`POST /api/runs/{id}/stop` 只置 cancel；worker 若卡在长时间无 chunk 的 LLM 请求（或阻塞工具）中，SSE 收不到 `stopped/done`，后台任务胶囊会一直显示运行中，重复点击只是重复置位。
+- 修复：`Run.stop()` 在锁内立即追加并广播 `stopped` + `done`、标记 `done`；迟到事件由 `emit` 丢弃。`/stop` 返回 `stopped/active`，前端按钮显示「终止中…」，404 时本地收尾，其他错误弹出提示。
+- 验证：慢模型挂起 30 秒场景下点击终止，3 秒内后台任务胶囊消失；66 项后端单测、smoke 全部通过。
+
+## [Web Use] 通用 DOM 交互与截图修复 · 2026-11-07
+
+- 观察器不再只认原生控件：`cursor:pointer` 的卡片/容器、`contenteditable`、`role`/`tabindex` 元素都会进入 `elements`，并附带输入框/编辑器的当前值。
+- 点击改为完整 pointer/mouse 事件序列；contenteditable 优先用 `execCommand('insertText')` 写入，兼容常见富文本编辑器；滚动改为即时执行，避免 smooth 动画导致回传 0。
+- `html-to-image` 由动态 import 改为静态依赖，修复 Vite dev 的 `Failed to fetch dynamically imported module`；DOM 截图现在也支持 0–1 坐标点击，不再只限 Canvas。
+- 验收夹具增加可点击卡片、contenteditable 和 DOM 截图坐标点击；真实 Chrome 桌面/手机视口均通过，包含原有的 iframe 导航、中文输入、滚动、Canvas 回传与旧观察拒绝。
+
+## [模型] 模型服务改为可配置的 OpenAI 兼容端点 · 2026-11-07
+
+- 设置 → 模型服务不再写死 TokenHub：可填任意 OpenAI Chat Completions 兼容的 Base URL、API Key，并拉取 `GET {base_url}/models` 缓存模型清单；也可直接填写模型 ID。
+- `llm-tokenhub` 泛化为 `llm-openai`，以通配 `'*'` 注册到 `ctx.llm`，自定义模型不再落到 Echo；Base URL / Key 每次请求动态解析，旧 `credentials.json` 的 `tokenhub_api_key` 与 `AGENTOS_TOKENHUB_*` env 继续兼容。
+- 新增 `POST /api/settings/models`；`POST /api/settings/test` 支持用未保存的 Base URL / Key / 模型先测再存；Base URL 校验 http(s)、长度与账号信息。
+- 切换端点时丢弃旧端点缓存的模型清单，避免把 A 服务的模型发给 B 服务；未配置模型时 `/api/chat` 返回可读错误。
+- 验证：63 项后端单测通过；本地假 OpenAI 服务完成保存、拉取模型、连通性测试与自定义模型对话；真实 Chrome 桌面/手机视口完成同一流程；`npm run typecheck`、`npm run build` 通过。
+
 ## [Web Use] 当前窗口内的 Agent 网页操作 · 2026-11-06
 
 - 对话新增「网页操作」模式；后端 Harness 通过登录且同源的 WebSocket 调用当前窗口，复用现有应用导航和 SSE 进度。

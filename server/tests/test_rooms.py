@@ -31,9 +31,11 @@ class RoomBoundaryTests(unittest.TestCase):
         self.now = [time.time()]
         self.hub = RoomService(self.root / 'rooms.sqlite3', clock=lambda: self.now[0])
         self.hub.bus = RoomBus(self.hub)
+        self.modes = {}
         self.dispose = self.hub.register('test-game', lambda: dict(
             root=str(self.root), entry='dist/index.html', build='test-build',
             protocol=1, maps=['desert', 'snow'], characters=['male', 'female'],
+            modes=self.modes,
             guest_events=['player', 'action'], host_events=['pvp-state', 'pvp-finish']))
         context = SimpleNamespace(get=lambda key: self.hub if key == 'rooms' else None)
         self.patches = [patch.object(deps, 'manager', SimpleNamespace(ctx=context)),
@@ -199,6 +201,83 @@ class RoomBoundaryTests(unittest.TestCase):
             with self.assertRaises(WebSocketDisconnect) as error:
                 ws.receive_json()
             self.assertEqual(error.exception.code, 4409)
+
+    def test_select_mode_after_inviting_and_resume_the_same_round(self):
+        self.modes = {'versus': {'target': 10, 'duration': 180}, 'coop': {'waves': 3}}
+        original, token = self.create()
+        rid = original['id']
+        path = f'{BASE}/{rid}'
+
+        def send(client, action, **args):
+            return client.post(path + '/command', json={'action': action, 'args': args})
+
+        def receive(ws, phase):
+            while True:
+                frame = ws.receive_json()
+                if frame['type'] == 'room' and frame['room']['phase'] == phase:
+                    return frame['room']
+
+        def connect(ws, round_id=''):
+            ws.send_json({'type': 'hello', 'build': 'test-build', 'protocol': 1, 'round': round_id})
+
+        self.assertEqual(original['mode'], '')
+        self.assertEqual(send(self.host, 'mode', mode='coop').status_code, 409)
+        joined = self.redeem(original, token).json()['room']
+        self.assertEqual(self.host.get(BASE + '/current').json()['room']['self'], original['self'])
+        self.assertEqual(self.guest.get(BASE + '/current').json()['room']['self'], joined['self'])
+        self.assertEqual(send(self.guest, 'mode', mode='coop').status_code, 403)
+        self.assertEqual(send(self.guest, 'ready', ready=True).status_code, 409)
+        self.assertEqual(send(self.host, 'mode', mode=[]).status_code, 400)
+        self.assertEqual(send(self.host, 'mode', mode='versus').status_code, 200)
+        self.assertEqual(send(self.host, 'ready', ready=True).status_code, 200)
+        changed = send(self.host, 'mode', mode='coop').json()['room']
+        self.assertFalse(any(p['ready'] for p in changed['players'].values()))
+        self.assertEqual(changed['rules'], {'waves': 3})
+
+        with self.host.websocket_connect(path + '/ws') as host_ws:
+            connect(host_ws)
+            receive(host_ws, 'lobby')
+            with self.guest.websocket_connect(path + '/ws') as guest_ws:
+                connect(guest_ws)
+                receive(guest_ws, 'lobby')
+                for client in (self.host, self.guest):
+                    self.assertEqual(send(client, 'ready', ready=True).status_code, 200)
+                round_id = send(self.host, 'start').json()['room']['round']
+                # The guest's loaded acknowledgement may be lost during a drop.
+                self.assertEqual(send(self.host, 'loaded', round=round_id).status_code, 200)
+            receive(host_ws, 'reconnecting')
+            self.now[0] += 120
+            self.assertEqual(send(self.guest, 'loaded', round=round_id).status_code, 200)
+            with self.guest.websocket_connect(path + '/ws') as guest_ws:
+                connect(guest_ws, round_id)
+                countdown = receive(guest_ws, 'countdown')
+                self.assertEqual(countdown['starts_at'], self.now[0] + 3)
+                self.assertEqual(send(self.guest, 'loaded', round=round_id).status_code, 200)
+                self.now[0] += 4
+                guest_ws.send_json({'type': 'ping', 'sent': 1})
+                receive(guest_ws, 'playing')
+                # The socket can be replaced before the old TCP connection is cleaned up.
+                with self.guest.websocket_connect(path + '/ws') as replacement:
+                    connect(replacement)
+                    resumed = receive(replacement, 'playing')
+                    self.assertEqual(resumed['id'], rid)
+                    self.assertEqual(resumed['name'], original['name'])
+                    self.assertEqual(resumed['round'], round_id)
+                    self.assertEqual(resumed['self'], joined['self'])
+                    with self.assertRaises(WebSocketDisconnect) as dropped:
+                        while True:
+                            guest_ws.receive_json()
+                    self.assertEqual(dropped.exception.code, 4410)
+            paused = receive(host_ws, 'reconnecting')
+            self.assertEqual(paused['round'], round_id)
+            self.now[0] += 90
+            with self.guest.websocket_connect(path + '/ws') as guest_ws:
+                connect(guest_ws)
+                resumed = receive(guest_ws, 'playing')
+                self.assertEqual(resumed['paused_total'], 90)
+                for _ in range(2):
+                    self.assertEqual(send(self.host, 'finished', round=round_id, result=True).status_code, 200)
+                self.assertIs(receive(guest_ws, 'finished')['result'], True)
 
 
 if __name__ == '__main__':
