@@ -106,6 +106,42 @@ class ProviderStoreTests(unittest.TestCase):
         self.assertEqual(target['provider_id'], settings.DEFAULT_PROVIDER_ID)
         self.assertEqual(target['base_url'], 'https://api.deepseek.com')
 
+    def test_legacy_model_selection_preserves_provider_with_duplicate_id(self):
+        settings.set_provider(base_url='https://api.deepseek.com', api_key='sk-deep',
+                              models=[{'id': 'deepseek-flash'}])
+        other = settings.create_provider(name='Other', base_url='https://other.example/v1',
+                                         api_key='sk-other', models=[{'id': 'deepseek-flash'}])
+        other_ref = f'{other["id"]}::deepseek-flash'
+        settings.set_binding('chat', other['id'], 'deepseek-flash')
+        self.assertEqual(settings.resolve_model_ref(other_ref)['api_key'], 'sk-other')
+        self.assertEqual(settings.resolve_model_ref('deepseek-flash')['api_key'], 'sk-deep')
+
+        settings.set_chat_model('deepseek-flash')
+        binding = settings.list_bindings()['chat']
+        self.assertEqual(binding['provider_id'], settings.DEFAULT_PROVIDER_ID)
+        self.assertTrue(binding['available'])
+
+    def test_repairs_legacy_chat_binding_with_missing_model(self):
+        settings.set_provider(base_url='https://api.deepseek.com',
+                              models=[{'id': 'deepseek-flash'}])
+        other = settings.create_provider(name='Kimi', base_url='https://api.moonshot.cn/v1',
+                                         models=[{'id': 'kimi-k3'}])
+        state = json.loads(self.providers.read_text(encoding='utf-8'))
+        state['version'] = 2
+        state['bindings']['chat'] = {'provider_id': other['id'], 'model_id': 'deepseek-flash'}
+        self.providers.write_text(json.dumps(state), encoding='utf-8')
+        settings.save_user_settings({'default_model': 'deepseek-flash'})
+
+        binding = settings.list_bindings()['chat']
+        self.assertTrue(binding['available'])
+        self.assertEqual(binding['provider_id'], settings.DEFAULT_PROVIDER_ID)
+        self.assertEqual(settings.get_default_model(), 'deepseek-flash')
+        self.assertEqual(settings.resolve_model_ref(binding['ref'])['base_url'],
+                         'https://api.deepseek.com')
+
+        settings.set_binding('chat', other['id'], 'kimi-k3')
+        self.assertEqual(settings.get_default_model(), f'{other["id"]}::kimi-k3')
+
     def test_binding_rejects_wrong_modality(self):
         provider = settings.create_provider(
             name='MiniMax', base_url='https://api.minimax.chat/v1',

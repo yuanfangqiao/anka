@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import TopBar from '../components/TopBar.vue'
-import DockBar from '../components/DockBar.vue'
+import AgentDock from '../system/chat/AgentDock.vue'
 import { registry } from '../registry/appRegistry'
 import { useToast } from '../composables/useToast'
 import { detectStandalone } from '../system/useInstallPrompt'
@@ -68,7 +68,7 @@ watch(isMobile, (mobile) => {
       :class="isMobile ? 'px-3 pt-2' : 'flex justify-center'"
       :style="isMobile ? { paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)' } : undefined"
     >
-      <DockBar :desktop="!isMobile" />
+      <AgentDock :desktop="!isMobile" />
     </div>
   </div>
 </template>

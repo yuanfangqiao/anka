@@ -1,0 +1,77 @@
+.agent-dock {
+  --agent-gap: 8px;
+  --agent-ease: cubic-bezier(.22, 1, .36, 1);
+  position: relative; z-index: 45;
+  display: flex; align-items: flex-end; justify-content: center; gap: var(--agent-gap);
+  min-height: calc(var(--agent-size) + var(--agent-inset));
+  width: 100%;
+}
+.agent-dock.is-quick, .agent-dock.is-chat { translate: 0 calc(-1 * var(--agent-keyboard)); }
+.dock-slot { position: relative; flex: 1; min-width: 0; }
+.desktop .dock-slot { flex: 0 0 auto; }
+.app-dock { transition: opacity .18s, translate .2s; }
+.is-quick .app-dock { opacity: 0; translate: 0 6px; pointer-events: none; }
+.agent-orb {
+  position: relative; flex: none;
+  width: var(--agent-size); height: var(--agent-size);
+  margin-bottom: var(--agent-inset); border-radius: 50%; overflow: hidden;
+  background: var(--bg-1) url('/icons/icon-192.png') center / contain no-repeat;
+  box-shadow: 0 2px 5px #1c334225, 0 7px 16px #21334920;
+}
+.agent-orb:has(button:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.direction, .orb-center { position: absolute; inset: 0; }
+.direction { background: transparent; cursor: pointer; }
+.direction.up { clip-path: polygon(0 0, 100% 0, 50% 50%); }
+.direction.right { clip-path: polygon(100% 0, 100% 100%, 50% 50%); }
+.direction.down { clip-path: polygon(100% 100%, 0 100%, 50% 50%); }
+.direction.left { clip-path: polygon(0 100%, 0 0, 50% 50%); }
+.orb-center { inset: 25%; clip-path: circle(50%); }
+.quick-slot {
+  position: absolute; z-index: 41; right: 0; bottom: var(--agent-inset);
+  width: 100%; height: var(--agent-size);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: width .3s var(--agent-ease), opacity .2s, translate .28s var(--agent-ease), visibility .3s;
+}
+.is-quick .quick-slot { opacity: 1; visibility: visible; pointer-events: auto; }
+.desktop.is-quick .quick-slot {
+  width: min(630px, calc(50vw + 50% - (var(--agent-size) + var(--agent-gap)) / 2 - 12px));
+}
+.close-down .quick-slot { translate: 0 36px; }
+.agent-dialog, .agent-result {
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  background: var(--bg-1); border: 1px solid var(--line);
+  border-radius: 20px; box-shadow: 0 16px 52px #24375238;
+}
+.agent-dialog {
+  z-index: 42; display: flex; flex-direction: column; overflow: hidden;
+  width: min(790px, calc(100vw - 24px));
+  height: min(620px, calc(var(--agent-viewport) - var(--agent-size) - 46px));
+  min-height: 0; visibility: hidden; opacity: 0; pointer-events: none;
+  transform: translate(calc(-50% + 90px), 28px) scale(.94);
+  transform-origin: bottom right;
+  transition: transform .3s var(--agent-ease), opacity .22s, visibility .3s;
+}
+.close-down .agent-dialog { transform: translate(-50%, 82px) scale(.96); }
+.is-chat .agent-dialog { visibility: visible; opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.agent-dialog header {
+  display: flex; align-items: center; justify-content: space-between; flex: none;
+  padding: 9px 12px; border-bottom: 1px solid var(--line);
+}
+.chat-title { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; }
+.chat-title img { width: 26px; height: 26px; border-radius: 50%; }
+.dialog-controls { display: flex; gap: 3px; }
+.dialog-controls button { padding: 6px; border-radius: 8px; color: var(--text-1); cursor: pointer; }
+.dialog-controls button:hover { background: var(--bg-2); color: var(--primary); }
+.dialog-body { min-height: 0; flex: 1; }
+.agent-result {
+  z-index: 41; transform: translateX(-50%); width: min(430px, calc(100vw - 24px));
+  padding: 10px 12px; border-radius: 13px; font-size: 12px;
+}
+.agent-result p {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  overflow: hidden; overflow-wrap: anywhere; margin-bottom: 6px;
+}
+.agent-result button { color: var(--primary); font-size: 11px; margin-right: 10px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-dialog, .quick-slot, .app-dock { transition: none; }
+}

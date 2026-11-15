@@ -74,14 +74,14 @@ def _invalid_constant(value):
 
 
 @router.post('/image/{request_id}', status_code=204)
-async def image(request_id: str, request: Request):
+async def image(request_id: str, request: Request, part: str = 'after'):
     check_origin(request)
     mime = request.headers.get('content-type')
     if mime not in ('image/jpeg', 'image/png'):
         raise HTTPException(415, '只支持 JPEG / PNG')
     try:
         peer = service().get_peer(auth.current_user(request), request.headers.get('x-anka-web-client'))
-        slot = peer.image_slot(request_id)
+        slot = peer.image_slot(request_id, part)
         data = bytearray()
         async for chunk in request.stream():
             if len(data) + len(chunk) > MAX_IMAGE:
@@ -90,8 +90,8 @@ async def image(request_id: str, request: Request):
         prefix = b'\xff\xd8\xff' if mime == 'image/jpeg' else b'\x89PNG\r\n\x1a\n'
         if not data.startswith(prefix):
             raise HTTPException(415, '截图格式无效')
-        if peer.image_slot(request_id) is not slot:
+        if peer.image_slot(request_id, part) is not slot:
             raise WebUseError('截图请求已结束')
-        slot['image'] = (mime, bytes(data))
+        slot['images'][part] = (mime, bytes(data))
     except WebUseError as exc:
         raise HTTPException(409, str(exc)) from exc

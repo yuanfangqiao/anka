@@ -1,0 +1,294 @@
+/* 轨迹账本（对齐 DSH TrajectoryTable.module.css 的行高、列宽与标签色）。 */
+.traj-table-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.traj-table {
+  width: 100%;
+  min-width: 0;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: var(--text-0);
+  background: transparent;
+  font-size: 11px;
+}
+
+.traj-event-column { width: 84px; }
+.traj-content-column { width: auto; }
+
+.traj-table td {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-bottom: 0.5px solid var(--line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-table tbody tr {
+  cursor: default;
+  outline: none;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.traj-table tbody tr:hover {
+  background: var(--glass);
+}
+
+.traj-table tbody tr[data-selected='true'] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.traj-table tbody tr[data-timeline-focus='outside'] {
+  opacity: 0.24;
+}
+
+.traj-table tbody tr:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.traj-table tbody tr[data-collapsed-summary] {
+  cursor: pointer;
+}
+
+.traj-table tbody tr[data-collapsed-summary] td {
+  height: 22px;
+}
+
+.traj-event {
+  position: relative;
+  overflow: visible !important;
+  padding-right: 4px !important;
+  padding-left: 36px !important;
+}
+
+.traj-turn-rail,
+.traj-selection-rail {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+}
+
+.traj-turn-rail {
+  z-index: 4;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.traj-selection-rail {
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--primary);
+}
+
+.traj-table tbody tr[data-error='true'] .traj-turn-rail {
+  background: color-mix(in srgb, var(--err) 22%, transparent);
+}
+
+.traj-table tbody tr[data-error='true'] .traj-selection-rail {
+  background: var(--err);
+}
+
+.traj-turn-label {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  display: inline-grid;
+  width: max-content;
+  padding: 1px 5px;
+  border-radius: 0 0 2px;
+  color: var(--text-2);
+  background: var(--bg-2);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 8px;
+  line-height: 10px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.traj-turn-label-active {
+  color: color-mix(in srgb, var(--primary) 55%, var(--text-2));
+  background: color-mix(in srgb, var(--primary) 22%, var(--bg-1));
+}
+
+.traj-turn-label-full,
+.traj-turn-label-compact {
+  grid-area: 1 / 1;
+  max-width: 64px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.traj-turn-label-compact {
+  max-width: 0;
+  opacity: 0;
+}
+
+.traj-request-boundary {
+  position: absolute;
+  z-index: 6;
+  top: -3px;
+  left: 20px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-2);
+  opacity: 0.55;
+}
+
+.traj-event-inner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  height: 100%;
+}
+
+.traj-kind-slot {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  width: 44px;
+}
+
+.traj-kind-tag {
+  display: inline-flex;
+  flex: none;
+  white-space: nowrap;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 19px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  user-select: none;
+}
+
+.traj-kind-icon {
+  display: none;
+  flex: none;
+}
+
+.traj-kind-label {
+  display: inline-block;
+  max-width: 72px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.traj-tag-system {
+  color: var(--text-1);
+  background: var(--bg-2);
+}
+
+.traj-tag-user {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 15%, transparent);
+}
+
+.traj-tag-context {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+
+.traj-tag-message {
+  color: color-mix(in srgb, var(--primary) 60%, var(--err));
+  background: color-mix(in srgb, color-mix(in srgb, var(--primary) 55%, var(--err)) 15%, transparent);
+}
+
+.traj-tag-tool {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+}
+
+.traj-content {
+  padding-left: 4px !important;
+  color: var(--text-0);
+}
+
+.traj-row-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-row-text-result {
+  display: grid;
+  grid-template-columns: clamp(180px, 40%, 480px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.traj-row-request,
+.traj-inline-result-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-table tr[data-kind='tool'] .traj-row-text {
+  font-family: Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
+  font-size: 12px;
+}
+
+.traj-inline-result {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-1);
+}
+
+.traj-inline-error {
+  color: var(--err);
+}
+
+.traj-arrow {
+  flex: none;
+  margin-right: 8px;
+  color: var(--text-2);
+}
+
+.traj-collapsed {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.traj-collapsed-ellipsis {
+  flex: none;
+  margin-right: 6px;
+  color: var(--text-2);
+  font-weight: 600;
+  user-select: none;
+}
+
+.traj-collapsed-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

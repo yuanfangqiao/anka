@@ -36,6 +36,13 @@ def list_bindings() -> dict:
     return out
 
 
+def _legacy_model_provider_id(state: dict) -> str:
+    # 裸模型 ID 来自旧版单端点或 p_default 的模型选项。
+    if find_provider(state, DEFAULT_PROVIDER_ID):
+        return DEFAULT_PROVIDER_ID
+    return default_provider_id(state)
+
+
 def get_base_url() -> str:
     """默认提供方的端点；env 仍优先（只作用于 p_default）。"""
     state = load_state()
@@ -60,8 +67,8 @@ def get_default_model() -> str:
     if binding:
         return model_ref(binding['provider_id'], binding['model_id'])
     preferred = str(settings.load_user_settings().get('default_model') or '').strip()
-    provider = find_provider(state, default_provider_id(state))
-    if preferred and provider:
+    provider = find_provider(state, _legacy_model_provider_id(state))
+    if preferred and provider and provider['enabled']:
         visible = visible_models(provider)
         ids = {m['id'] for m in visible}
         same_endpoint = provider_base(provider) == settings.tokenhub_base()
@@ -107,7 +114,9 @@ def get_models() -> list[dict]:
 
     preferred = get_default_model()
     if preferred and all(item['id'] != preferred for item in out):
-        provider = find_provider(state, default_provider_id(state))
+        parsed = split_ref(preferred)
+        provider_id = parsed[0] if parsed else _legacy_model_provider_id(state)
+        provider = find_provider(state, provider_id)
         out.insert(0, {
             'id': preferred,
             'name': preferred,
@@ -206,34 +215,24 @@ def clear_binding(capability: str) -> dict:
 def resolve_model_ref(ref: str) -> dict:
     """把对话里的模型引用解析成端点 + 凭据。
 
-    引用形态：p_xxx::model-id（跨提供方）或纯 model-id（默认提供方，兼容旧数据）。
+    引用形态：p_xxx::model-id（指定提供方）或旧版裸 model-id。
     """
     ref = str(ref or '').strip()
     if not ref:
         raise ValueError('未选择模型')
     state = load_state()
     parsed = split_ref(ref)
-    if parsed:
-        provider_id, model_id = parsed
-        provider = find_provider(state, provider_id)
-        if not provider:
-            raise ValueError('模型提供方不存在')
-        if not provider['enabled']:
-            raise ValueError('模型提供方已停用')
-        model = find_model(provider, model_id)
-        if not model:
-            raise ValueError('模型不存在')
-        if not model.get('enabled', True):
-            raise ValueError('模型已停用')
-    else:
-        provider_id = default_provider_id(state)
-        provider = find_provider(state, provider_id)
-        if not provider:
-            raise ValueError('未配置模型提供方')
-        model_id = ref
-        model = find_model(provider, model_id)
-        if model and not model.get('enabled', True):
-            raise ValueError('模型已停用')
+    provider_id, model_id = parsed or (_legacy_model_provider_id(state), ref)
+    provider = find_provider(state, provider_id)
+    if not provider:
+        raise ValueError('模型提供方不存在' if parsed else '未配置模型提供方')
+    if not provider['enabled']:
+        raise ValueError('模型提供方已停用')
+    model = find_model(provider, model_id)
+    if parsed and not model:
+        raise ValueError('模型不存在')
+    if model and not model.get('enabled', True):
+        raise ValueError('模型已停用')
     return {
         'ref': model_ref(provider_id, model_id),
         'provider_id': provider_id,
@@ -259,6 +258,6 @@ def set_chat_model(ref: str) -> None:
         if not find_provider(state, provider_id):
             raise ValueError('模型提供方不存在')
     else:
-        provider_id, model_id = default_provider_id(state), ref
+        provider_id, model_id = _legacy_model_provider_id(state), ref
     state['bindings']['chat'] = {'provider_id': provider_id, 'model_id': model_id}
     save_state(state)

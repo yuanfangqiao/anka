@@ -3,17 +3,18 @@
 借鉴 reference/pi 的 durable harness：run 的生命周期属于服务端，
 而非某次 HTTP 连接——
 - POST /api/chat 只负责「启动」，立即返回 run_id，worker 线程后台执行
-- 客户端经 GET /api/runs/{id}/stream?after=N 订阅：先重放缓冲事件，再续传现场
+- 客户端经 GET /api/runs/{id}/stream?after=N 订阅：先重放保留的最近事件，再续传现场
 - 客户端断连（切后台/切应用/刷新页面）不取消 run；只有显式 stop 才终止
-- 页面刷新后凭 GET /api/runs 找回活动 run，重放全量事件即可重建现场
+- 页面刷新后凭 GET /api/runs 找回活动 run，重放事件缓冲以恢复现场
 
-事件带单调递增 seq，客户端记录游标，断线重连用 after=cursor 无重无漏续传。
+事件带单调递增 seq，客户端记录游标，断线重连用 after=cursor 续传尚在缓冲内的事件。
 """
 
 import queue
 import threading
 import time
 import uuid
+from collections import deque
 
 DONE_TTL = 1800        # 完成的 run 保留 30 分钟供重放/对账
 MAX_BUFFER = 5000      # 单 run 事件缓冲上限（防爆内存；正常任务远不及）
@@ -29,7 +30,8 @@ class Run:
         self.model = model
         self.owner = owner
         self.created_at = time.time()
-        self.events: list[dict] = []
+        self.events: deque[dict] = deque(maxlen=MAX_BUFFER)
+        self._seq = 0
         self.done = False
         self.finished_at: float | None = None
         self.cancel = threading.Event()
@@ -39,17 +41,19 @@ class Run:
     def emit(self, payload: dict) -> None:
         """worker 线程调用：缓冲 + 广播给全部订阅者；已终止后丢弃迟到事件。"""
         with self._lock:
-            if self.done or len(self.events) >= MAX_BUFFER:
+            if self.done:
                 return
-            ev = dict(payload)
-            ev['seq'] = len(self.events) + 1
-            if ev.get('type') == 'done':
-                self.done = True
-                self.finished_at = time.time()
-            self.events.append(ev)
-            subs = list(self._subs)
-        for q in subs:
-            q.put(ev)
+            self._publish_locked(payload)
+
+    def _publish_locked(self, payload: dict) -> None:
+        self._seq += 1
+        ev = {**payload, 'seq': self._seq, 'ts': time.time()}
+        if ev['type'] == 'done':
+            self.done = True
+            self.finished_at = ev['ts']
+        self.events.append(ev)
+        for subscriber in self._subs:
+            subscriber.put_nowait(ev)
 
     def stop(self) -> bool:
         """显式终止：立刻广播 stopped + done，worker 在下一个检查点自行停下。
@@ -62,16 +66,7 @@ class Run:
             if self.done:
                 return False
             for kind in ('stopped', 'done'):
-                ev = {'type': kind, 'seq': len(self.events) + 1}
-                self.events.append(ev)
-                if kind == 'done':
-                    self.done = True
-                    self.finished_at = time.time()
-            subs = list(self._subs)
-            events = self.events[-2:]
-        for q in subs:
-            for ev in events:
-                q.put(ev)
+                self._publish_locked({'type': kind})
         return True
 
     def subscribe(self, after: int = 0):

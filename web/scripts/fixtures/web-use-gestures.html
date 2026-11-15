@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>手势和截图验收</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body { background: #eee; padding: 16px; font: 16px system-ui; }
+  #slides, #horizontal, #vertical { width: min(300px, 100%); margin: 8px 0; border: 1px solid #555; }
+  #slides { touch-action: none; height: 60px; display: grid; place-items: center; background: #def; }
+  #horizontal { height: 48px; overflow-x: auto; overflow-y: hidden; }
+  #horizontal div { width: 720px; height: 30px; background: #eef; }
+  #vertical { height: 85px; overflow-y: auto; overflow-x: hidden; }
+  #vertical div { height: 440px; background: #efe; }
+  #mark { position: absolute; left: 270px; top: 10px; width: 28px; height: 22px; background: #ff00f0; }
+  canvas { display: block; width: min(280px, 100%); height: auto; touch-action: none; }
+</style>
+<button id="counter">记录点击</button>
+<button id="ink">开启绘图</button>
+<button onfocus="this.remove()">聚焦后消失</button>
+<label>正文 <textarea rows="2"></textarea></label>
+<div id="mark" aria-hidden="true">隐私标记</div>
+<div id="slides" role="button" tabindex="0" aria-label="轮播区"><output id="slide">第 1 页</output></div>
+<div id="vertical" aria-label="纵向列表"><div>纵向内容</div></div>
+<div id="horizontal" aria-label="横向列表"><div>横向内容</div></div>
+<canvas width="280" height="120" aria-label="蓝绿画板"></canvas>
+<button id="visual" onclick="this.style.background = '#74adff'">改变外观</button>
+<output id="result"></output>
+<script>
+  const slides = document.querySelector('#slides')
+  const slide = document.querySelector('#slide')
+  let start, last, page = 1
+  slides.addEventListener('touchstart', event => {
+    start = last = event.touches[0].clientX
+    slides.dataset.sequence = 'start'
+  })
+  slides.addEventListener('touchmove', event => {
+    last = event.touches[0].clientX
+    slides.dataset.sequence = 'start-move'
+    event.preventDefault()
+  }, { passive: false })
+  slides.addEventListener('touchend', event => {
+    if (Math.abs(start - last) > 40) page += start > last ? 1 : -1
+    slide.textContent = '第 ' + page + ' 页'
+    slides.dataset.sequence += '-end'
+    slides.dataset.ended = String(event.touches.length === 0 && event.changedTouches.length === 1)
+  })
+  const canvas = document.querySelector('canvas')
+  const result = document.querySelector('#result')
+  const paint = canvas.getContext('2d')
+  paint.fillStyle = '#0a3bea'
+  paint.fillRect(0, 0, 140, 120)
+  paint.fillStyle = '#0bc74a'
+  paint.fillRect(140, 0, 140, 120)
+  canvas.addEventListener('click', event => {
+    const box = canvas.getBoundingClientRect()
+    result.textContent = event.clientX > box.left + box.width / 2 ? '点中绿色' : '点中蓝色'
+  })
+  let pointerStart
+  canvas.addEventListener('pointerdown', event => { pointerStart = event.clientX })
+  canvas.addEventListener('pointerup', event => {
+    if (event.clientX - pointerStart > 100) {
+      result.textContent = event.pointerType === 'touch' ? '手指已划过画板' : '已拖动到画板右侧'
+    }
+  })
+  const button = document.querySelector('#counter')
+  button.addEventListener('click', () => {
+    button.dataset.count = String(Number(button.dataset.count || 0) + 1)
+    result.textContent = '点击已记录'
+  })
+  document.querySelector('#ink').addEventListener('click', event => {
+    result.textContent = '绘图已开启'
+    const box = window.frameElement.getBoundingClientRect()
+    window.inkClick = [box.left + (window.frameElement.clientLeft + event.clientX) * box.width / window.frameElement.offsetWidth,
+      box.top + (window.frameElement.clientTop + event.clientY) * box.height / window.frameElement.offsetHeight]
+    const paths = window.inkPaths = []
+    let path
+    let down = false
+    const point = e => {
+      const box = canvas.getBoundingClientRect()
+      return [(e.clientX - box.left) * canvas.width / box.width, (e.clientY - box.top) * canvas.height / box.height]
+    }
+    canvas.addEventListener('pointerdown', e => {
+      path = { points: [point(e)], ups: [] }
+      paths.push(path)
+      down = true
+      paint.beginPath()
+      paint.moveTo(...path.points[0])
+    })
+    canvas.addEventListener('pointermove', e => {
+      if (!down) return
+      path.points.push(point(e))
+      paint.lineTo(...path.points.at(-1))
+      paint.strokeStyle = 'white'
+      paint.lineWidth = 2
+      paint.lineJoin = 'round'
+      paint.stroke()
+    })
+    canvas.addEventListener('pointerup', e => { path.ups.push(point(e)); down = false })
+    canvas.addEventListener('pointercancel', () => { path.canceled = true; down = false })
+  })
+</script>
+</html>

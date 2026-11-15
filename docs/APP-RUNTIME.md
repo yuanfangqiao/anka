@@ -87,7 +87,7 @@ export function setup(ctx) {
 | lifecycle.beforeClose(fn) | 返回 true 允许关闭；false 或字符串阻止并提示；可返回 Promise |
 | events.on(name, fn) | 接收 `{source, data}`，返回注销函数 |
 | events.emit(name, data) | 发布可复制的数据；source 由宿主绑定 |
-| commands.register(name, fn) | 注册 appId:name，重名拒绝，返回注销函数 |
+| commands.register(name, fn, options?) | 注册 appId:name，重名拒绝，返回注销函数。可用 `options.webUse` 声明供网页操作读取的参数和操作说明 |
 | commands.execute('appId:name', args) | 初始化原生提供方后调用；网页提供方需先打开/预执行并完成注册 |
 | commands.list() | 当前已注册的命令名 |
 | storage.get/set/remove(key) | 按登录用户和 appId 分区的 JSON localStorage；单值不超过 256KB |
@@ -168,8 +168,11 @@ anka.ready.then(async () => {
 | lifecycle.on / beforeClose | 对应原生生命周期；beforeClose 异步注册，须等待完成 |
 | events.on / emit | 对应原生事件；on 异步返回注销函数 |
 | storage.get/set/remove | 同样按用户与 appId 分区，均异步 |
-| commands.register/execute | 双向命令调用，均异步 |
+| commands.register/execute | 双向命令调用，均异步。注册时同样可通过第三个参数 `{ webUse: '操作说明' }` 在当前应用的观察中公开操作 |
 | theme.current / on(fn) | 初始主题和变化订阅，也更新根元素 data-theme |
+
+命令处理函数可接收第二个参数 `{ signal }`。异步命令在每次写入前检查该信号，
+以便网页操作被接管、结束或断开时暂停在上次已保存的位置。
 
 SDK 路由不会直接改写 iframe 的 location/history，页面根据 route.path 自行渲染，
 已有 Vue/React Router 可在适配层中对接。宿主 URL 用 `__app` 查询参数镜像当前根应用虚拟路径，

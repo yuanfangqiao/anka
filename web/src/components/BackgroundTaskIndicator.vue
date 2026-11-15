@@ -15,6 +15,7 @@ import {
   Brain, ChevronDown, Loader2, MessageSquareText, Square, SquareTerminal, Wrench,
 } from 'lucide-vue-next'
 import { useChat, type RunView, type Step } from '../system/chat/useChat'
+import { webUseRunId } from '../runtime/webUse/client'
 
 const route = useRoute()
 const navigation = useAppNavigation()
@@ -30,7 +31,7 @@ const unregisterBack = navigation.registerOverlay({
 onUnmounted(unregisterBack)
 
 /** 对话页内不显示（页面内已有过程展示） */
-const activeRuns = computed(() => runs.value.filter((r) => r.active))
+const activeRuns = computed(() => runs.value.filter((r) => r.active && r.id !== webUseRunId.value))
 const visible = computed(() => activeRuns.value.length > 0 && route.path !== '/chat')
 
 watch(visible, (v) => { if (!v) expanded.value = false })

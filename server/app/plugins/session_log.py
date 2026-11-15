@@ -4,6 +4,9 @@
 append-only 会话事件日志（DSH 式「模型可见即已记录」）：
 - 挂 llm/stream（waterfall）记录每次发给模型的完整 messages（权威快照）与流式响应
 - 挂 tools/post-execute（emit）记录工具调用与结果
+- 网页操作（transient）写 trace/request、trace/response、trace/tool_result：
+  保留每次真实调用与截图上下文，但不进入 derive_messages 的聊天历史；
+  trace/request 只写 base+appended 增量，轨迹原文接口负责还原完整请求
 - 按会话分文件（data/ai/sessions/<id>.jsonl），只追加不修改
 
 会话绑定：chat worker 在起跑前调用 bind(session_id)，同一线程内所有
@@ -21,7 +24,7 @@ import threading
 import time
 import uuid
 
-from app import settings
+from app import attachments, settings, trajectory_format as fmt
 
 log = logging.getLogger('agentos.session_log')
 
@@ -46,11 +49,13 @@ def bind(session_id: str, *, transient: bool = False) -> None:
     """把当前工作线程绑定到指定会话（chat worker 调用）。"""
     _tls.session_id = session_id
     _tls.transient = transient
+    _tls.trace_messages = []
 
 
 def unbind() -> None:
     _tls.session_id = None
     _tls.transient = False
+    _tls.trace_messages = []
 
 
 def _append(session_id: str, event: dict) -> None:
@@ -64,12 +69,18 @@ def _append(session_id: str, event: dict) -> None:
 # ─── 事件挂钩 ────────────────────────────────────────
 
 def _record_stream(options, next_fn):
-    """llm/stream waterfall：记请求（权威 messages 快照）+ 流式响应"""
-    if getattr(_tls, 'transient', False):
-        yield from next_fn()
-        return
+    """llm/stream waterfall：记请求（权威 messages 快照）+ 流式响应。
+
+    transient（网页操作）会话仍写 `trace/request` / `trace/response`：这些事件
+    不参与模型历史投影（`_derive` 只读 request/response），但轨迹需要原样的
+    每次请求/响应与截图证据。
+    """
+    transient = getattr(_tls, 'transient', False)
+    prefix = 'trace/' if transient else ''
     messages = options.get('messages', [])
     model = options.get('model', '?')
+    source = 'web' if transient else 'chat'
+    logged = attachments.capture_messages(messages, source=source)
 
     session = _current_session()
     if session is None:
@@ -77,18 +88,33 @@ def _record_stream(options, next_fn):
         _tls.session_id = session
         _append(session, {'event': 'session/start', 'model': model})
 
-    _append(session, {
-        'event': 'request',
-        'model': model,
-        'messages': messages,       # 模型可见即已记录（权威快照）
-    })
+    if transient:
+        # 只存增量：trace 请求按「上一条真实历史 + 本次追加」记录，避免每一步
+        # 重复整段历史与截图；轨迹投影 / 原文接口负责还原完整请求。
+        previous = getattr(_tls, 'trace_messages', [])
+        real = fmt.strip_context(logged)
+        if real[:len(previous)] == previous:
+            request_event = {'event': f'{prefix}request', 'model': model,
+                             'base': len(previous),
+                             'appended': logged[len(previous):]}
+        else:
+            request_event = {'event': f'{prefix}request', 'model': model,
+                             'messages': logged}
+        _tls.trace_messages = real
+    else:
+        request_event = {'event': f'{prefix}request', 'model': model,
+                         'messages': logged}
+    _append(session, request_event)
 
     acc = {'text': '', 'tool_calls': [], 'reasoning': ''}
-    clock = {'reasoning': None, 'text': None, 'last': None}
+    clock = {'reasoning': None, 'text': None, 'last': None, 'first': None,
+             'started': time.time()}
 
     def _tap(source):
         for chunk in source:
             ctype = chunk.get('type')
+            if clock['first'] is None:
+                clock['first'] = time.time()
             if ctype == 'text':
                 if clock['text'] is None:
                     clock['text'] = time.time()
@@ -111,10 +137,12 @@ def _record_stream(options, next_fn):
     yield from _tap(next_fn())
 
     response = {
-        'event': 'response',
+        'event': f'{prefix}response',
         'text': acc['text'],
         'tool_calls': acc['tool_calls'],
     }
+    if clock['first'] is not None:
+        response['ttft_ms'] = int((clock['first'] - clock['started']) * 1000)
     if acc['reasoning']:
         response['reasoning'] = acc['reasoning']
         # 思考耗时：首段思考 → 首段正文（纯思考无正文时取末段思考）
@@ -126,32 +154,32 @@ def _record_stream(options, next_fn):
 
 
 def _record_tool(exec_ctx, result):
-    """tools/post-execute（emit）：记工具调用与结果"""
-    if getattr(_tls, 'transient', False):
-        return
+    """tools/post-execute（emit）：记工具调用与结果（网页操作写 trace/tool_result）。"""
     session = _current_session()
     if session is None:
         return
+    event = 'trace/tool_result' if getattr(_tls, 'transient', False) else 'tool_result'
     _append(session, {
-        'event': 'tool_result',
+        'event': event,
         'tool': exec_ctx.get('tool_name'),
         'args': exec_ctx.get('args'),
         'result': str(result),
     })
 
 
-def record_web_turn(session, model, history, user_input, images, events):
-    """Keep the requested task and final reply; observation context lives only in the run."""
+def record_web_turn(session, model, history, user_input, images, reply, steps, stop_reason):
+    """Keep action metadata for the UI without adding browser evidence to model history."""
     content = user_input
     if images:
         content = [{'type': 'text', 'text': user_input}] + [
             {'type': 'image_url', 'image_url': {'url': image}} for image in images]
-    _append(session, {'event': 'request', 'model': model,
-                      'messages': [*history, {'role': 'user', 'content': content}]})
-    # A text fragment before the final tool call may be a plan, not the final reply.
-    start = max((i for i, event in enumerate(events) if event['type'] == 'tool_result'), default=-1)
-    reply = ''.join(e.get('content', '') for e in events[start + 1:] if e['type'] == 'text_delta')
-    _append(session, {'event': 'response', 'text': reply, 'tool_calls': []})
+    messages = attachments.capture_messages(
+        [*history, {'role': 'user', 'content': content}], source='chat')
+    _append(session, {'event': 'request', 'model': model, 'synthetic': True,
+                      'messages': messages})
+    _append(session, {'event': 'response', 'text': reply, 'tool_calls': [],
+                      'synthetic': True, 'web_steps': steps,
+                      'web_stop_reason': stop_reason})
 
 
 # ─── 读取与投影 ──────────────────────────────────────
@@ -169,6 +197,11 @@ def _read_events(session_id: str) -> list:
         except json.JSONDecodeError:
             continue
     return events
+
+
+def read_events(session_id: str) -> list:
+    """公开只读入口：轨迹等投影按行号/事件流读取原始日志。"""
+    return _read_events(session_id)
 
 
 def _derive(session_id: str) -> tuple[list, dict | None]:
@@ -210,20 +243,18 @@ def _derive(session_id: str) -> tuple[list, dict | None]:
 
 def derive_messages(session_id: str) -> list:
     """可直接续聊的 OpenAI 格式历史（模型上下文，不含 reasoning 展示字段）。"""
-    return _derive(session_id)[0]
+    return attachments.hydrate_messages(_derive(session_id)[0])
 
 
-def _split_content(content) -> tuple[str, list]:
-    """OpenAI content 兼容拆解：纯文本原样返回；vision 数组拆出文本与全部图片。"""
+def _split_content(content) -> tuple[str, list, list]:
+    """OpenAI content 兼容拆解：文本、图片 URL 与附件元数据。"""
     if isinstance(content, list):
         text = ' '.join(str(p.get('text', ''))
                         for p in content
                         if isinstance(p, dict) and p.get('type') == 'text').strip()
-        images = [p.get('image_url', {}).get('url')
-                  for p in content
-                  if isinstance(p, dict) and p.get('type') == 'image_url']
-        return text, [i for i in images if i]
-    return (content or ''), []
+        meta = attachments.collect_attachments(content)
+        return text, [item['url'] for item in meta], meta
+    return (content or ''), [], []
 
 
 def _project(messages: list) -> list:
@@ -233,10 +264,12 @@ def _project(messages: list) -> list:
     for m in messages:
         role = m.get('role')
         if role == 'user':
-            text, images = _split_content(m.get('content'))
+            text, images, meta = _split_content(m.get('content'))
             entry = {'role': 'user', 'text': text}
             if images:
                 entry['images'] = images
+            if meta:
+                entry['attachments'] = meta
             ui.append(entry)
         elif role == 'assistant':
             entry = {'role': 'assistant', 'text': m.get('content') or '', 'tools': []}
@@ -263,7 +296,21 @@ def session_messages(session_id: str) -> list:
     messages, pending = _derive(session_id)
     ui = _project(messages)
     # 各轮 response 的 reasoning 按回合顺序挂到 assistant 气泡
-    reasonings = [ev for ev in _read_events(session_id)
+    events = _read_events(session_id)
+    traces = {}
+    turn = 0
+    for ev in events:
+        if ev.get('event') == 'request':
+            turn = sum(message.get('role') == 'user' for message in ev['messages'])
+        elif ev.get('web_steps'):
+            traces[turn] = ev['web_steps']
+    turn = 0
+    for entry in ui:
+        if entry['role'] == 'user':
+            turn += 1
+        elif turn in traces:
+            entry['tools'].extend(traces.pop(turn))
+    reasonings = [ev for ev in events
                   if ev.get('event') == 'response' and ev.get('reasoning')]
     if reasonings:
         for i, entry in enumerate(m for m in ui if m.get('role') == 'assistant'):
@@ -281,11 +328,14 @@ def session_messages(session_id: str) -> list:
 
 def _title_of(events: list) -> str:
     for ev in events:
-        if ev.get('event') != 'request':
+        if ev.get('event') not in ('request', 'trace/request'):
             continue
-        for m in ev.get('messages', []):
+        messages = ev.get('messages')
+        if not isinstance(messages, list):
+            messages = ev.get('appended') if isinstance(ev.get('appended'), list) else []
+        for m in messages:
             if m.get('role') == 'user' and m.get('content'):
-                text, _ = _split_content(m['content'])
+                text, _, _ = _split_content(m['content'])
                 text = text.strip().replace('\n', ' ')
                 if text:
                     return text[:24] + ('…' if len(text) > 24 else '')
@@ -305,7 +355,8 @@ def list_sessions() -> list:
             'id': path.stem,
             'title': _title_of(events),
             'updated_at': events[-1].get('ts', 0),
-            'count': sum(1 for e in events if e.get('event') == 'response'),
+            'count': sum(1 for e in events
+                         if e.get('event') in ('response', 'trace/response')),
         })
     result.sort(key=lambda s: s['updated_at'], reverse=True)
     return result

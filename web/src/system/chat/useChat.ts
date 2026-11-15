@@ -13,7 +13,7 @@ import { computed, reactive, ref } from 'vue'
 import { api, type SessionMessage, type SessionSummary, type ToolCard } from '../../services/api'
 import { syncInstalled } from '../../services/pluginHost'
 import { useToast } from '../../composables/useToast'
-import { bindWebUseRun, connectWebUse, stopWebUseRun } from '../../runtime/webUse/client'
+import { bindWebUseRun, connectWebUse, finishWebUseRun, stopWebUseRun, webUseRunId } from '../../runtime/webUse/client'
 
 const toast = useToast()
 
@@ -64,6 +64,8 @@ let seq = 0
 const nextId = () => ++seq
 
 const messages = ref<ChatMsg[]>([])
+const draft = ref('')
+const lastWebUseResult = ref<{ id: string; text: string }>()
 const sessions = ref<SessionSummary[]>([])
 const activeSessionId = ref('')
 const runs = ref<RunView[]>([])
@@ -108,10 +110,12 @@ function appendText(msg: ChatMsg, chunk: string) {
   else msg.blocks.push({ kind: 'text', text: chunk })
 }
 
-function setToolResult(msg: ChatMsg, tool: string, result: string) {
+function setToolResult(msg: ChatMsg, tool: string, result: string, id?: string, trace?: ToolCard['trace']) {
   for (const b of msg.blocks) {
-    if (b.kind === 'tool' && b.tool.result === '执行中…' && (!tool || b.tool.name === tool)) {
+    if (b.kind === 'tool' && b.tool.result === '执行中…' &&
+        (id ? b.tool.id === id : !tool || b.tool.name === tool)) {
       b.tool.result = result
+      b.tool.trace = trace
       return
     }
   }
@@ -126,10 +130,16 @@ function toolCmd(args?: Record<string, unknown>): string {
 
 function applyEvent(run: RunView, ev: Record<string, unknown>) {
   const type = ev.type as string
+  const ts = typeof ev.ts === 'number' ? ev.ts * 1000 : Date.now()
   const current = () => run.bubbles[run.bubbles.length - 1]
 
   if (type === 'status' && ev.phase === 'thinking') {
-    run.steps.push({ kind: 'think', text: '', turn: ev.turn as number, done: false, ts: Date.now() })
+    run.steps.push({ kind: 'think', text: '', turn: ev.turn as number, done: false, ts })
+  } else if (type === 'thinking_done') {
+    const step = [...run.steps].reverse().find(s => s.kind === 'think' && !s.done)
+    if (step) { step.done = true; step.doneTs = ts }
+    const think = [...current().blocks].reverse().find(b => b.kind === 'think' && !b.doneTs)
+    if (think?.kind === 'think') think.doneTs = ts
   } else if (type === 'reasoning_delta') {
     // M19：思考链流式增量（不回灌上下文，仅展示）——先起新气泡（与 text_delta 同规则）
     const chunk = ev.content as string
@@ -141,7 +151,7 @@ function applyEvent(run: RunView, ev: Record<string, unknown>) {
       const msg = current()
       const last = msg.blocks[msg.blocks.length - 1]
       if (last && last.kind === 'think' && !last.doneTs) last.text += chunk
-      else msg.blocks.push({ kind: 'think', text: chunk, ts: Date.now() })
+      else msg.blocks.push({ kind: 'think', text: chunk, ts })
       // 过程面板：思考步骤喂真实 reasoning 文本（取代旧的正文镜像 hack）
       const step = [...run.steps].reverse().find((s) => s.kind === 'think' && !s.done)
       if (step) step.text = ((step.text ?? '') + chunk).slice(-2000)
@@ -156,26 +166,27 @@ function applyEvent(run: RunView, ev: Record<string, unknown>) {
     // 首个正文到达 = 本轮思考结束：给未完结的思考块补 doneTs（「已思考 N 秒」）
     const openThink = [...current().blocks].reverse().find(
       (b) => b.kind === 'think' && !b.doneTs)
-    if (openThink && openThink.kind === 'think') openThink.doneTs = Date.now()
+    if (openThink && openThink.kind === 'think') openThink.doneTs = ts
   } else if (type === 'tool_call') {
-    for (const s of run.steps) if (s.kind === 'think' && !s.done) { s.done = true; s.doneTs = Date.now() }
     current().blocks.push({
       kind: 'tool',
-      tool: { name: ev.tool as string, args: (ev.args as Record<string, unknown>) ?? {}, result: '执行中…' },
+      tool: { name: ev.tool as string, id: ev.id as string | undefined,
+        args: (ev.args as Record<string, unknown>) ?? {}, result: '执行中…' },
     })
     run.steps.push({
       kind: 'tool',
       name: ev.tool as string,
       cmd: toolCmd(ev.args as Record<string, unknown>),
       done: false,
-      ts: Date.now(),
+      ts,
     })
   } else if (type === 'tool_result') {
-    setToolResult(current(), ev.tool as string, ev.result as string)
+    setToolResult(current(), ev.tool as string, ev.result as string, ev.id as string | undefined,
+      ev.trace as ToolCard['trace'])
     const step = [...run.steps].reverse().find((s) => s.kind === 'tool' && !s.done)
     if (step) {
       step.done = true
-      step.doneTs = Date.now()
+      step.doneTs = ts
       step.result = String(ev.result ?? '').slice(0, 500)
     }
     run._newTurn = true
@@ -191,6 +202,13 @@ function applyEvent(run: RunView, ev: Record<string, unknown>) {
 }
 
 function finalizeRun(run: RunView) {
+  if (run.id === webUseRunId.value && !run.stopped) {
+    const text = run.bubbles[run.bubbles.length - 1]?.blocks
+      .filter((block): block is Extract<Block, { kind: 'text' }> => block.kind === 'text')
+      .map(block => block.text).join('\n').trim()
+    lastWebUseResult.value = { id: run.id, text: text || '网页操作已结束，查看对话了解详情' }
+  }
+  finishWebUseRun(run.id)
   run.active = false
   for (const s of run.steps) if (!s.done) { s.done = true; s.doneTs = Date.now() }
   // 思考块收尾：无正文打断（纯思考 / 被终止）的补 doneTs，避免永远「思考中」
@@ -348,7 +366,7 @@ async function restoreRuns() {
     const run = newRunView(info.id, info.session_id, info.preview)
     run.startedAt = info.created_at * 1000
     runs.value.unshift(run)
-    attachStream(run)     // 全量重放 → 重建思考/工具步骤与气泡
+    attachStream(run)     // 重放近期事件，恢复思考、工具步骤与气泡
   }
   // 刷新/PWA 重启后：自动回到仍在执行的会话，现场即刻可见
   if (!activeSessionId.value && runs.value.length) {
@@ -390,9 +408,11 @@ async function send(text: string, images?: string[], webUse = false) {
     attachStream(run)
   } catch (e) {
     const err = e as { message?: string }
+    const text = `出错了：${err?.message ?? '网络异常'}`
+    if (webUse) lastWebUseResult.value = { id: 'error-' + nextId(), text }
     messages.value.push({
       id: nextId(), role: 'assistant',
-      blocks: [{ kind: 'text', text: `出错了：${err?.message ?? '网络异常'}` }],
+      blocks: [{ kind: 'text', text }],
       error: true,
     })
     bump()
@@ -426,7 +446,7 @@ async function stopRun(id: string) {
 
 export function useChat() {
   return {
-    messages, sessions, activeSessionId, sending, tick, runs, activeRun, displayMessages,
+    messages, draft, lastWebUseResult, sessions, activeSessionId, sending, tick, runs, activeRun, displayMessages,
     models, currentModel,
     loadModels, selectModel, refreshSessions, loadSession,
     startNewSession, removeSession, restoreRuns, send, stop, stopRun,

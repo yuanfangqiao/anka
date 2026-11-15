@@ -1,0 +1,292 @@
+/* 轨迹检查器（对齐 DSH 详情面板的 42px 头部 / 34px 标签 / 94px 概述列）。 */
+.traj-details {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  border-left: 0.5px solid var(--line);
+  background: var(--bg-1);
+}
+
+.traj-details-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: 42px;
+  padding: 0 8px 0 12px;
+  border-bottom: 0.5px solid var(--line);
+}
+
+.traj-details-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.traj-details .traj-kind-tag {
+  flex: none;
+  white-space: nowrap;
+}
+
+.traj-details-location {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-details-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-1);
+  background: transparent;
+  cursor: pointer;
+}
+
+.traj-details-close:hover {
+  color: var(--text-0);
+  background: var(--glass);
+}
+
+.traj-detail-tabs {
+  display: flex;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 1px;
+  border-bottom: 0.5px solid var(--line);
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+
+.traj-detail-tabs::-webkit-scrollbar { display: none; }
+
+.traj-detail-tab {
+  position: relative;
+  flex: none;
+  padding: 0 9px;
+  border: 0;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.traj-detail-tab:hover {
+  color: var(--text-0);
+  background: var(--glass);
+}
+
+.traj-detail-tab-active {
+  color: var(--primary);
+}
+
+.traj-detail-tab-active::after {
+  position: absolute;
+  right: 9px;
+  bottom: 0;
+  left: 9px;
+  height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: var(--primary);
+  content: '';
+}
+
+.traj-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.traj-overview {
+  margin: 0;
+  padding: 8px 0;
+  font-size: 11px;
+}
+
+.traj-overview > div {
+  display: grid;
+  grid-template-columns: 94px minmax(0, 1fr);
+  min-height: 22px;
+  padding: 0 14px;
+  align-items: center;
+}
+
+.traj-overview dt { color: var(--text-2); }
+
+.traj-overview dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-0);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-timestamp-toggle {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  user-select: text;
+}
+
+.traj-timestamp-toggle:hover { text-decoration: underline; }
+
+.traj-muted { color: var(--text-2) !important; }
+.traj-error-text { color: var(--err) !important; }
+
+.traj-preview {
+  padding: 10px 14px 14px;
+}
+
+.traj-preview h3 {
+  margin: 0 0 6px;
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 650;
+  user-select: none;
+}
+
+.traj-preview h3:not(:first-child) {
+  margin-top: 14px;
+}
+
+.traj-preview-section + .traj-preview-section {
+  margin-top: 14px;
+}
+
+.traj-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-0);
+  background: var(--bg-2);
+  font-family: Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.traj-json {
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.traj-preview-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.traj-preview-images img {
+  max-height: 180px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+}
+
+.traj-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.traj-raw-note {
+  margin: 0 0 6px;
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.traj-detail-actions .traj-raw-note {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-raw-images {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.traj-detail-action {
+  height: 22px;
+  padding: 0 8px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-1);
+  background: var(--bg-2);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.traj-detail-action:hover {
+  color: var(--text-0);
+  border-color: var(--text-2);
+}
+
+
+.traj-attachments {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 4px;
+  padding: 0;
+  gap: 8px;
+}
+
+.traj-overview-text {
+  margin: 0;
+  padding: 12px 14px 8px;
+  color: var(--text-0);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.traj-overview-attachments {
+  padding: 0 14px 12px;
+}
+
+.traj-attachments-title {
+  margin: 0 0 6px;
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.traj-preview .traj-attachments {
+  margin: 0 0 12px;
+}

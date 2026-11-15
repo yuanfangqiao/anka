@@ -1,12 +1,15 @@
 import { toCanvas } from 'html-to-image'
-import { allowed, rectOf, type Surface } from './dom'
+import { MAIN_CANVAS, PRIVATE, rectOf, visible, type Surface } from './dom'
+import { WebUseActionError } from './errors'
 
 const MAX_EDGE = 1280
 const MAX_BYTES = 1024 * 1024
 
 export type Picture = { blob: Blob; scope: 'canvas' | 'dom'; source: Element;
   rect: ReturnType<typeof rectOf>; sourceRect: ReturnType<typeof rectOf>;
-  width: number; height: number }
+  width: number; height: number; region?: Region }
+export type Region = [number, number, number, number]
+export type UploadImage = (blob: Blob, slot?: 'after' | 'before') => Promise<void>
 
 function boundedSize(width: number, height: number) {
   const scale = Math.min(1, MAX_EDGE / Math.max(width, height))
@@ -24,10 +27,10 @@ function readableCanvas(choices: HTMLCanvasElement[]) {
       for (let i = 3; i < data.length; i += 4) if (data[i]) return el
     } catch { /* tainted canvas: let the caller report the real error */ }
   }
-  return choices[0]
+  return choices.find(el => el.ownerDocument.defaultView!.getComputedStyle(el).pointerEvents !== 'none') ?? choices[0]
 }
 
-function encode(canvas: HTMLCanvasElement) {
+export function encode(canvas: HTMLCanvasElement) {
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(blob => {
       if (!blob || blob.size > MAX_BYTES) reject(Error('图片无法导出或超过大小限制'))
@@ -52,28 +55,45 @@ export function canvasRect(source: HTMLCanvasElement) {
     width: (source.clientWidth - pl - pr) * x, height: (source.clientHeight - pt - pb) * y }
 }
 
-export async function capture(view: Surface, scope: unknown, canvasTarget?: Element): Promise<Picture> {
+function cropRect(box: ReturnType<typeof rectOf>, region?: Region) {
+  if (!region) return box
+  const [x, y, width, height] = region
+  return { left: box.left + x * box.width, top: box.top + y * box.height,
+    width: box.width * width, height: box.height * height }
+}
+
+export const canvasPictureRect = (source: HTMLCanvasElement, region?: Region) => cropRect(canvasRect(source), region)
+
+export function sampleCanvas(source: HTMLCanvasElement, region?: Region) {
+  const rect = canvasPictureRect(source, region)
+  const [x, y, w, h] = region ?? [0, 0, 1, 1]
+  const [width, height] = boundedSize(source.width * w, source.height * h)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.drawImage(source, source.width * x, source.height * y, source.width * w, source.height * h, 0, 0, width, height)
+  const pixels = ctx.getImageData(0, 0, width, height).data
+  return { canvas, pixels, rect, width, height }
+}
+
+export async function capture(view: Surface, scope: unknown, canvasTarget?: Element, region?: Region): Promise<Picture> {
   if (scope === 'canvas') {
-    const choices = Array.from(view.root.querySelectorAll('canvas')).filter(el => allowed(view, el) &&
-      el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0) as HTMLCanvasElement[]
-    const source = (canvasTarget ?? readableCanvas(choices)) as HTMLCanvasElement | undefined
-    if (!source || source.tagName !== 'CANVAS' || !allowed(view, source) || !source.width || !source.height) {
-      throw Error('没有可读画布，请用观察中的画布 ID 指定目标')
+    const choices = Array.from(view.root.querySelectorAll('canvas')).filter(el =>
+      visible(view, el) && el.width && el.height)
+    const primary = choices.find(el => el.matches(MAIN_CANVAS))
+    if (canvasTarget && !choices.some(el => el === canvasTarget)) {
+      throw new WebUseActionError('invalid_canvas_target', '指定元素不是可观察的画布，请选择主画布')
+    }
+    const source = (canvasTarget as HTMLCanvasElement | undefined) ?? primary ?? readableCanvas(choices)
+    if (!source) {
+      throw new WebUseActionError('canvas_image_missing', '没有可读画布，请先确认应用已打开画板')
     }
     const sourceRect = rectOf(source)
-    const rect = canvasRect(source)
-    const [width, height] = boundedSize(source.width, source.height)
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    canvas.getContext('2d')!.drawImage(source, 0, 0, width, height)
-    const pixels = canvas.getContext('2d')!.getImageData(0, 0, width, height).data
-    let painted = false
-    for (let i = 3; i < pixels.length; i += 4) {
-      if (pixels[i] !== 0) { painted = true; break }
-    }
-    if (!painted) throw Error('画布暂未提供可读画面')
-    return { blob: await encode(canvas), scope: 'canvas', source, rect, sourceRect, width, height }
+    const { canvas, rect, width, height } = sampleCanvas(source, region)
+    return { blob: await encode(canvas), scope: 'canvas', source, rect, sourceRect, width, height, region }
   }
 
   const source = view.root
@@ -81,13 +101,35 @@ export async function capture(view: Surface, scope: unknown, canvasTarget?: Elem
   const clipWidth = Math.floor(Math.min(sourceRect.width, view.doc.documentElement.clientWidth))
   const clipHeight = Math.floor(Math.min(sourceRect.height, view.doc.documentElement.clientHeight))
   if (clipWidth <= 0 || clipHeight <= 0) throw Error('应用没有可导出的可见区域')
-  const rect = { left: sourceRect.left, top: sourceRect.top, width: clipWidth, height: clipHeight }
+  const rect = cropRect({ left: sourceRect.left, top: sourceRect.top, width: clipWidth, height: clipHeight }, region)
   const [width, height] = boundedSize(clipWidth, clipHeight)
-  const canvas = await toCanvas(source, {
+  const full = await toCanvas(source, {
     width: clipWidth, height: clipHeight, canvasWidth: width, canvasHeight: height,
     pixelRatio: 1,
-    filter: node => !(node.nodeType === 1 && (node as Element).matches(
-      'iframe,[data-web-use-private],input[type=password],[autocomplete="one-time-code"],[autocomplete^="cc-"]')),
+    filter: node => !(node.nodeType === 1 && (node as Element).matches('iframe,' + PRIVATE)),
   })
-  return { blob: await encode(canvas), scope: 'dom', source, rect, sourceRect, width: canvas.width, height: canvas.height }
+  // Some browsers resolve the foreignObject render to a transparent canvas.
+  // Probe the entire frame before clipping so a deliberately blank crop is valid.
+  const probe = document.createElement('canvas')
+  probe.width = probe.height = 8
+  const probeContext = probe.getContext('2d', { willReadFrequently: true })!
+  probeContext.drawImage(full, 0, 0, 8, 8)
+  if (!probeContext.getImageData(0, 0, 8, 8).data.some((value, index) => index % 4 === 3 && value > 0)) {
+    throw new WebUseActionError('image_capture_failed', '页面重绘没有返回可见像素，可以继续使用控件观察')
+  }
+  let canvas = full
+  if (region) {
+    const [x, y, w, h] = region
+    canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(full.width * w))
+    canvas.height = Math.max(1, Math.round(full.height * h))
+    canvas.getContext('2d')!.drawImage(full, full.width * x, full.height * y, full.width * w,
+      full.height * h, 0, 0, canvas.width, canvas.height)
+  }
+  return { blob: await encode(canvas), scope: 'dom', source, rect, sourceRect, width: canvas.width, height: canvas.height, region }
+}
+
+export function pictureMetadata(picture: Omit<Picture, 'blob'>) {
+  return { width: picture.width, height: picture.height, source: picture.scope,
+    coordinateTap: true, region: picture.region }
 }

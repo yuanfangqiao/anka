@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>通用网页操作验收</title>
+<style>
+  body { font: 16px system-ui; margin: 20px; }
+  table, canvas { border: 1px solid #888; margin-bottom: 16px; }
+  th, td { padding: 8px; }
+  canvas { display: block; width: min(100%, 400px); }
+  [role=dialog] { position: fixed; inset: 150px 22px auto; padding: 16px; background: white; border: 2px solid #666; }
+  [role=dialog] h2 { margin-top: 0; }
+  [role=alert] { color: #a20; }
+</style>
+<h1>项目管理</h1>
+<table><tbody>
+  <tr><th scope="row">项目 A</th><td><button>编辑</button></td></tr>
+  <tr><th scope="row">项目 B</th><td><button>编辑</button></td></tr>
+</tbody></table>
+<div role="status">上一次操作已保存</div>
+<div>
+  <button draggable="true" id="drag-source">候选卡片</button>
+  <button id="drop-target">目标槽位</button>
+  <button id="reject-drop">不可放置</button>
+  <button id="gesture">交互按钮</button>
+  <p role="status" id="gesture-status"></p>
+</div>
+<canvas width="400" height="200" aria-label="项目草图"></canvas>
+<section role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+  <h2 id="title"></h2>
+  <label>项目标题 <input></label>
+  <button id="save">保存</button>
+  <button id="close">关闭</button>
+  <div role="alert"></div>
+</section>
+<script>
+  const dialog = document.querySelector('[role=dialog]')
+  document.querySelector('tbody').addEventListener('click', event => {
+    if (!event.target.matches('button')) return
+    document.querySelector('#title').textContent = '正在编辑' + event.target.closest('tr').querySelector('th').textContent
+    dialog.hidden = false
+  })
+  document.querySelector('#save').addEventListener('click', event => {
+    const button = event.currentTarget
+    button.dataset.attempts = String(Number(button.dataset.attempts || 0) + 1)
+    setTimeout(() => { document.querySelector('[role=alert]').textContent = '保存失败，服务暂不可用' }, 180)
+  })
+  document.querySelector('#close').addEventListener('click', () => { dialog.hidden = true })
+  const gesture = document.querySelector('#gesture')
+  const status = document.querySelector('#gesture-status')
+  const setStatus = text => { status.textContent = text }
+  gesture.addEventListener('mouseenter', () => setStatus('显示了提示'))
+  gesture.addEventListener('dblclick', () => setStatus('双击已打开'))
+  gesture.addEventListener('keydown', event => { if (event.key === 'Escape') setStatus('已关闭提示') })
+  const drop = document.querySelector('#drop-target')
+  document.querySelector('#drag-source').addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', '候选卡片'))
+  drop.addEventListener('dragover', e => e.preventDefault())
+  drop.addEventListener('drop', e => {
+    e.preventDefault()
+    if (e.dataTransfer.getData('text/plain') === '候选卡片') setStatus('卡片已移入目标槽位')
+  })
+  document.querySelector('#reject-drop').addEventListener('drop', () => setStatus('异常放置'))
+  const canvas = document.querySelector('canvas')
+  canvas.addEventListener('pointerdown', event => {
+    const r = canvas.getBoundingClientRect()
+    const x = (event.clientX - r.left - canvas.clientLeft) / canvas.clientWidth * canvas.width
+    const y = (event.clientY - r.top - canvas.clientTop) / canvas.clientHeight * canvas.height
+    if (y < 120) canvas.getContext('2d').fillRect(Math.round(x), Math.round(y), 6, 6)
+  })
+</script>
+</html>

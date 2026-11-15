@@ -4,6 +4,7 @@ import { useAppNavigation } from '../../services/navigation'
 import { appRuntime } from '../appRuntime'
 
 export const PRIVATE = '[data-web-use-private],input[type=password],input[type=file],[autocomplete="one-time-code"],[autocomplete^="cc-"],[inert],[aria-hidden=true]'
+export const MAIN_CANVAS = 'canvas[data-web-use-canvas]'
 
 export const settle = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) return reject(signal.reason)
@@ -106,7 +107,7 @@ export function scrollable(el: Element, style?: CSSStyleDeclaration) {
     (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(css.overflowX))
 }
 
-function topPoint(view: Surface, x: number, y: number) {
+export function topPoint(view: Surface, x: number, y: number) {
   const frame = view.frame
   if (!frame) return { x, y }
   const r = frame.getBoundingClientRect()
@@ -142,19 +143,4 @@ export function reachablePoint(view: Surface, el: Element) {
     const actual = hit(view, point.x, point.y)
     return actual && (actual === el || el.contains(actual))
   }) ?? null
-}
-
-export function feedback(view: Surface, x: number, y: number) {
-  const point = topPoint(view, x, y)
-  const circle = document.createElement('div')
-  circle.setAttribute('aria-hidden', 'true')
-  Object.assign(circle.style, { position: 'fixed', pointerEvents: 'none', zIndex: '2147483647',
-    left: point.x + 'px', top: point.y + 'px', width: '30px', height: '30px',
-    border: '2px solid #36d4f4', borderRadius: '50%', background: '#36d4f433' })
-  document.body.append(circle)
-  if (typeof circle.animate === 'function') {
-    circle.animate([{ transform: 'translate(-50%, -50%) scale(.65)' },
-      { transform: 'translate(-50%, -50%) scale(1.55)', opacity: 0 }], 380)
-  } else circle.style.transform = 'translate(-50%, -50%)'
-  setTimeout(() => circle.remove(), 380)
 }

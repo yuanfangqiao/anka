@@ -22,8 +22,8 @@ from fastapi.responses import (HTMLResponse, JSONResponse,
 
 from . import auth, deps, settings
 from .static_assets import CompressedStaticFiles, StaticCompressionMiddleware, static_file
-from .api import (apps, chat, health, model_service_api, plugins, runs, sessions,
-                 settings_api, sync_api, web_use)
+from .api import (apps, attachments, chat, health, model_service_api, plugins, runs,
+                 sessions, settings_api, sync_api, web_use)
 from .logging_conf import setup_logging
 from .rooms import api as room_api, pages as room_pages
 from .rooms.security import guest_asset
@@ -83,6 +83,7 @@ app.include_router(health.router, prefix='/api')
 app.include_router(plugins.router, prefix='/api/plugins')
 app.include_router(apps.router, prefix='/api')
 app.include_router(chat.router, prefix='/api')
+app.include_router(attachments.router, prefix='/api')
 app.include_router(runs.router, prefix='/api')
 app.include_router(sessions.router, prefix='/api')
 app.include_router(settings_api.router, prefix='/api')

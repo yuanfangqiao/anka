@@ -6,18 +6,21 @@ import DesktopDock from './dock/DesktopDock.vue'
 import MobileDock from './dock/MobileDock.vue'
 import DockMenu from './dock/DockMenu.vue'
 
-const props = defineProps<{ desktop?: boolean }>()
+const props = defineProps<{ desktop?: boolean; reservedWidth?: number }>()
 const dock = useDock(props)
 provide(DOCK_CONTEXT, dock)
-const { dockApps, expanded, minimized, dockScale } = dock
+const { dockApps, expanded, minimized, dockScale, pillWidth } = dock
 const baseHeight = computed(() => minimized.value ? 22 : props.desktop ? 74 : 72)
+const width = computed(() => props.desktop && props.reservedWidth
+  ? Math.max(100, Number.parseFloat(pillWidth.value) * dockScale.value) + 'px'
+  : '100%')
 </script>
 
 <template>
   <div
     v-if="desktop || dockApps.length"
     class="relative z-40 w-full transition-[height] duration-300 ease-out"
-    :style="{ height: baseHeight * dockScale + 'px' }"
+    :style="{ height: baseHeight * dockScale + 'px', width }"
   >
     <!-- 遮罩留在缩放层外，始终覆盖整个视口。 -->
     <div

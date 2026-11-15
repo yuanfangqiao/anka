@@ -22,9 +22,12 @@ from .. import auth, deps, run_manager, settings
 from ..plugins import session_log, web_use
 from ..schemas import ChatRequest, ChatStarted
 from ..web_use.bridge import WebUseError
+from ..web_use.run_state import WebRun
 from .web_use import check_origin, service
 
 router = APIRouter(tags=['chat'])
+WEB_USE_MAX_TURNS = 128
+DEFAULT_CHAT_TURNS = 100
 
 
 @router.post('/chat')
@@ -38,7 +41,8 @@ async def chat(req: ChatRequest, request: Request) -> ChatStarted:
             'error': 'no_model',
             'message': '未配置模型，请到设置 → 模型服务填写 Base URL 并选择模型'})
     try:
-        model = settings.resolve_model_ref(model)['ref']
+        model_target = settings.resolve_model_ref(model)
+        model = model_target['ref']
     except ValueError as exc:
         raise HTTPException(400, detail={
             'error': 'model_unavailable', 'message': str(exc)}) from exc
@@ -59,8 +63,15 @@ async def chat(req: ChatRequest, request: Request) -> ChatStarted:
             raise HTTPException(409, str(exc)) from exc
 
     run = run_manager.manager.create(session_id, req.message, model, owner=owner)
+    default_turns = WEB_USE_MAX_TURNS if peer else DEFAULT_CHAT_TURNS
+    max_turns = default_turns if req.max_turns is None else req.max_turns
+    if peer:
+        max_turns = min(max_turns, WEB_USE_MAX_TURNS)
 
     def worker() -> None:
+        operation = WebRun(model_target['model_id'], req.message) if peer else None
+        history = []
+        reply = ''
         try:
             with (broker.bind(peer, lease, run.cancel) if broker else nullcontext()):
                 agents = deps.manager.ctx.get('agents')
@@ -70,18 +81,24 @@ async def chat(req: ChatRequest, request: Request) -> ChatStarted:
                     return
                 session_log.bind(session_id, transient=peer is not None)
                 history = session_log.derive_messages(session_id)
-                options = {'system': web_use.SYSTEM, 'allowed_tools': web_use.TOOLS} if peer else {}
-                agents.run(req.message, max_turns=min(req.max_turns, 32) if peer else req.max_turns,
-                           on_event=run.emit, model=model, history=history, cancel=run.cancel,
-                           images=req.images, **options)
-                if peer:
-                    # 保留对话气泡；不写入页面内容、工具参数和画面。
-                    session_log.record_web_turn(session_id, model, history, req.message, req.images, run.events)
+                options = {'system': web_use.SYSTEM, 'allowed_tools': web_use.TOOLS,
+                           'web_run': operation} if operation else {}
+                reply = agents.run(req.message, max_turns=max_turns,
+                                   on_event=run.emit, model=model, history=history, cancel=run.cancel,
+                                   images=req.images, **options)
         except Exception as e:  # 内核异常必须转成事件，不能让客户端干等
+            reply = '网页操作遇到异常，已结束。'
             run.emit({'type': 'error', 'content': str(e)})
         finally:
-            session_log.unbind()
-            run.emit({'type': 'done'})
+            try:
+                if operation:
+                    stopped = run.cancel.is_set()
+                    session_log.record_web_turn(session_id, model, history, req.message, req.images,
+                                                '[已终止]' if stopped else reply or '网页操作已结束。',
+                                                operation.steps, 'cancelled' if stopped else operation.stop_reason)
+            finally:
+                session_log.unbind()
+                run.emit({'type': 'done'})
 
     threading.Thread(target=worker, daemon=True).start()
     return ChatStarted(run_id=run.id, session_id=session_id)

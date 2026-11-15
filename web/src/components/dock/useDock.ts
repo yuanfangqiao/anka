@@ -12,7 +12,7 @@ import { detectPlatform } from '../../system/useInstallPrompt'
 // 基准图标仍为 36px；电脑缩放后为 24px，图标净间距 8px、两侧留白 10px。
 const desktopSpacing = { icon: 36, gap: 12, padding: 15, border: 2 }
 
-export function useDock(props: { readonly desktop?: boolean }) {
+export function useDock(props: { readonly desktop?: boolean; readonly reservedWidth?: number }) {
 
 
 const route = useRoute()
@@ -40,14 +40,18 @@ onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true })
 })
 
-const maxWidthPx = computed(() => Math.min(Math.round(winWidth.value * 0.92), MAX_DOCK_W))
+const maxWidthPx = computed(() => Math.min(
+  Math.round(winWidth.value * 0.92), MAX_DOCK_W,
+  Math.floor((winWidth.value - (props.reservedWidth ?? 0) - 24) / dockScale.value),
+))
 const capacity = computed(() =>
   props.desktop
     ? Math.max(3, Math.floor(computerDock.value
       ? (maxWidthPx.value - desktopSpacing.padding * 2 - desktopSpacing.border + desktopSpacing.gap)
         / (desktopSpacing.icon + desktopSpacing.gap)
       : (maxWidthPx.value - 24) / 42))
-    : maxVisible.value,
+    : Math.max(1, Math.min(maxVisible.value,
+      Math.floor((winWidth.value - 36 - (props.reservedWidth ?? 0)) / 40))),
 )
 
 // 胶囊宽度必须显式计算：内容层全部 absolute inset-0（高度过渡交叉淡化），

@@ -17,12 +17,14 @@ WS /api/sync/ws/{room_id} —— 多端实时同步通道（M16）。
 回声抑制：广播带上发起者的 client_id，发起者丢弃自己那条，其余客户端 applyDiff(..., 'remote')。
 """
 
+import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
 from .. import auth, deps, settings
+from ..plugins import sync_images
 
 log = logging.getLogger('agentos.api.sync')
 
@@ -34,6 +36,23 @@ INDEX_FILE = '__index__'
 
 def _frame(msg: dict) -> str:
     return json.dumps(msg, ensure_ascii=False)
+
+
+@router.post('/sync/quickdraw/image')
+async def upload_quickdraw_image(request: Request) -> dict:
+    media_type = request.headers.get('content-type', '')
+    if media_type not in sync_images.FORMATS:
+        raise HTTPException(415, 'unsupported image format')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > sync_images.MAX_IMAGE_BYTES:
+            raise HTTPException(413, 'image too large')
+        data.extend(chunk)
+    try:
+        src = await asyncio.to_thread(sync_images.save_image, media_type, data)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {'src': src}
 
 
 @router.get('/sync/index')

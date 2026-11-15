@@ -9,6 +9,7 @@ from . import settings
 from .model_meta import CAPABILITIES, DEFAULT_PROVIDER_ID, clean_models, infer_name
 
 
+STATE_VERSION = 3
 HEALTH_IDLE = {'status': 'unverified', 'message': '', 'checked_at': None, 'latency_ms': None}
 
 
@@ -57,7 +58,7 @@ def normalize_state(raw: dict) -> dict:
         mid = str(item.get('model_id') or '').strip()[:160]
         if pid and mid:
             bindings[cap['key']] = {'provider_id': pid, 'model_id': mid}
-    return {'version': 2, 'providers': providers, 'bindings': bindings}
+    return {'version': STATE_VERSION, 'providers': providers, 'bindings': bindings}
 
 
 def migrate_state() -> dict:
@@ -87,7 +88,28 @@ def migrate_state() -> dict:
         'created_at': 0.0,
     }
     bindings = {'chat': {'provider_id': DEFAULT_PROVIDER_ID, 'model_id': preferred}} if preferred else {}
-    return {'version': 2, 'providers': [provider], 'bindings': bindings}
+    return {'version': STATE_VERSION, 'providers': [provider], 'bindings': bindings}
+
+
+def _repair_legacy_chat_binding(state: dict) -> None:
+    chat = state['bindings'].get('chat')
+    if not chat or chat['provider_id'] == DEFAULT_PROVIDER_ID:
+        return
+    providers = {provider['id']: provider for provider in state['providers']}
+    bound = providers.get(chat['provider_id'])
+    legacy = providers.get(DEFAULT_PROVIDER_ID)
+    model_id = chat['model_id']
+    if not bound or not legacy or not legacy['enabled']:
+        return
+    if any(model['id'] == model_id for model in bound['models']):
+        return
+    if not any(model['id'] == model_id and model['enabled'] and 'text' in model['modalities']
+               for model in legacy['models']):
+        return
+    # 旧聊天下拉保存裸 ID 时，可能把模型错误地绑定到当前提供方。
+    preferred = str(settings.load_user_settings().get('default_model') or '').strip()
+    if preferred == model_id:
+        chat['provider_id'] = DEFAULT_PROVIDER_ID
 
 
 def load_state() -> dict:
@@ -97,7 +119,10 @@ def load_state() -> dict:
         raw = None
     if not isinstance(raw, dict) or not isinstance(raw.get('providers'), list):
         raw = migrate_state()
-    return normalize_state(raw)
+    state = normalize_state(raw)
+    if raw.get('version') == 2:
+        _repair_legacy_chat_binding(state)
+    return state
 
 
 def save_state(state: dict) -> None:

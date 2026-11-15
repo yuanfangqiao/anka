@@ -1,7 +1,7 @@
 import { computed } from 'vue'
 import { useTheme } from '../composables/useTheme'
 import { appRuntime } from './appRuntime'
-import { beforeClose, eventTopic, executeCommand, listCommands, publish, registerCommand, subscribe } from './channels'
+import { beforeClose, eventTopic, executeCommand, listCommands, publish, registerCommand, subscribe, type CommandHandler } from './channels'
 import type { LifecycleEvent } from './contracts'
 import { authUser } from '../composables/useAuth'
 
@@ -48,7 +48,8 @@ export function createAppServices(appId: string, active = () => true) {
       },
     },
     commands: {
-      register: (name: string, handler: (args: any) => any) => active() ? registerCommand(appId, name, handler) : () => {},
+      register: (name: string, handler: CommandHandler, options?: { webUse?: string }) =>
+        active() ? registerCommand(appId, name, handler, options?.webUse) : () => {},
       async execute(target: string, args?: unknown) {
         const targetApp = target.slice(0, target.indexOf(':'))
         if (!targetApp) throw new Error('命令格式为 appId:command')

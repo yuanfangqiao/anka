@@ -27,6 +27,7 @@ PLUGIN_CONFIG: dict = {
     'llm-logger': {},
     'harness-tools': {},
     'web-use': {},
+    'speech-input': {},
     'harness-guard': {},
     'session-log': {},
     'sync-store': {},
@@ -54,6 +55,7 @@ SYSTEM_CONFIG_DIR = DATA_DIR / 'system' / 'config'
 SYSTEM_DATABASES_DIR = DATA_DIR / 'system' / 'databases'
 SYSTEM_STATE_DIR = DATA_DIR / 'system' / 'state'
 SESSIONS_DIR = DATA_DIR / 'ai' / 'sessions'
+ATTACHMENTS_DIR = DATA_DIR / 'ai' / 'attachments'
 ROOM_PUBLIC_URL = os.environ.get('ANKA_PUBLIC_URL', '')
 
 

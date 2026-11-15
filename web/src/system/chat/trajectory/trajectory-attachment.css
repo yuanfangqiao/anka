@@ -1,0 +1,109 @@
+/* DSH 式附件卡片（轨迹检查器 / 预览共用）。 */
+.traj-attachment {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 8px;
+  gap: 10px;
+  border: 0.5px solid var(--line);
+  border-radius: 10px;
+  list-style: none;
+}
+
+.traj-attachment-thumb {
+  display: grid;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  place-items: center;
+  overflow: hidden;
+  border: 0.5px solid var(--line);
+  border-radius: 8px;
+  background: var(--glass);
+  cursor: zoom-in;
+}
+
+.traj-attachment-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.traj-attachment-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+
+.traj-attachment-name {
+  overflow: hidden;
+  color: var(--text-0);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-attachment-meta {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traj-attachment-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px;
+  background: rgb(0 0 0 / 0.78);
+  backdrop-filter: blur(4px);
+  cursor: zoom-out;
+}
+
+.traj-attachment-lightbox img {
+  max-width: min(92vw, 1200px);
+  max-height: 82vh;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 24px 80px -24px rgb(0 0 0 / 0.8);
+  cursor: default;
+}
+
+.traj-attachment-caption {
+  margin: 0;
+  color: rgb(255 255 255 / 0.72);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.traj-attachment-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: rgb(255 255 255 / 0.12);
+  cursor: pointer;
+}
+
+.traj-attachment-close:hover {
+  background: rgb(255 255 255 / 0.2);
+}

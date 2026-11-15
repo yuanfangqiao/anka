@@ -10,10 +10,12 @@ import asyncio
 import logging
 import time as _time
 
-from fastapi import APIRouter, HTTPException, Query
+import httpx
+from fastapi import APIRouter, HTTPException, Query, Request
 
-from .. import settings
+from .. import deps, settings
 from ..plugins.llm_openai import ERROR_PREFIX, OpenAIAdapter, fetch_models
+from ..plugins.speech_input import AUDIO_EXTENSIONS, MAX_AUDIO
 from ..schemas import (BindingPayload, ManualModelPayload, ModelServiceView,
                        ModelUpdatePayload, ProbePayload, ProbeResult,
                        ProviderCreate, ProviderModel, ProviderTestPayload,
@@ -71,6 +73,35 @@ def _ping(base_url: str, api_key: str, model: str) -> tuple[bool, str, int, str 
 @router.get('/model-service', response_model=ModelServiceView)
 async def get_model_service() -> ModelServiceView:
     return _snapshot()
+
+
+@router.post('/model-service/transcribe')
+async def transcribe(request: Request) -> dict:
+    if request.headers.get('sec-fetch-site') == 'cross-site':
+        raise HTTPException(403, '语音识别只允许同源请求')
+    service = deps.manager.ctx.get('speech-input')
+    if service is None:
+        raise HTTPException(503, '语音识别服务未启用')
+    try:
+        target = await asyncio.to_thread(service.target)
+    except ValueError as exc:
+        raise _bad(str(exc), 'asr_unavailable') from exc
+    mime = request.headers.get('content-type', '').partition(';')[0].strip().lower()
+    if mime not in AUDIO_EXTENSIONS:
+        raise HTTPException(415, '此录音格式不受支持')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_AUDIO:
+            raise HTTPException(413, '录音超过 8 MB')
+        data.extend(chunk)
+    if not data:
+        raise _bad('没有录到声音，请重试')
+    try:
+        return {'text': await service.transcribe(bytes(data), mime, target)}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f'语音识别服务返回 HTTP {exc.response.status_code}') from None
+    except (httpx.HTTPError, RuntimeError):
+        raise HTTPException(502, '无法取得语音识别结果，请检查模型服务') from None
 
 
 @router.post('/model-service/probe', response_model=ProbeResult)

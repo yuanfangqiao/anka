@@ -2,7 +2,7 @@
 (() => {
   if (window.anka) return;
   let port, identity, state, theme, route = { path: '/', canGoBack: false }, serial = 0;
-  const pending = new Map(), listeners = new Map(), commands = new Map();
+  const pending = new Map(), listeners = new Map(), commands = new Map(), running = new Map();
   const nonce = crypto.randomUUID();
   let resolveReady, rejectReady, guard;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -28,7 +28,9 @@
     const data = event.data;
     if (event.source !== parent || event.origin !== location.origin || data?.source !== 'anka-host'
       || data.version !== 1 || data.type !== 'connected' || data.nonce !== nonce || !event.ports[0]) return;
+    for (const controller of running.values()) controller.abort();
     port?.close(); port = event.ports[0]; identity = data.appId; state = data.state; theme = data.theme; route = data.route;
+    const connection = port;
     port.onmessage = async ({ data: message }) => {
       if (message.type === 'response') {
         const item = pending.get(message.id);
@@ -40,12 +42,20 @@
         if (message.name === 'theme') { theme = message.data; document.documentElement.dataset.theme = theme; }
         if (message.name === 'route') route = message.data;
         emit(message.name, message.data);
+      } else if (message.type === 'cancel') {
+        running.get(message.id)?.abort();
       } else if (message.type === 'request') {
+        const controller = new AbortController();
+        running.set(message.id, controller);
         try {
           const result = message.method === 'beforeClose' ? (guard ? await guard() : true)
-            : await commands.get(message.params.name)?.(message.params.args);
-          port.postMessage({ type: 'response', id: message.id, result });
-        } catch (error) { port.postMessage({ type: 'response', id: message.id, error: String(error) }); }
+            : await commands.get(message.params.name)?.(message.params.args, { signal: controller.signal });
+          if (!controller.signal.aborted) connection.postMessage({ type: 'response', id: message.id, result });
+        } catch (error) {
+          if (!controller.signal.aborted) connection.postMessage({ type: 'response', id: message.id, error: String(error) });
+        } finally {
+          if (running.get(message.id) === controller) running.delete(message.id);
+        }
       }
     };
     port.start(); document.documentElement.dataset.theme = theme;
@@ -77,7 +87,10 @@
       remove: key => request('storage.remove', { key }),
     },
     commands: {
-      async register(name, callback) { commands.set(name, callback); await request('commands.register', { name }); },
+      async register(name, callback, options) {
+        await request('commands.register', { name, webUse: options?.webUse });
+        commands.set(name, callback);
+      },
       execute: (name, args) => request('commands.execute', { name, args }),
     },
   });

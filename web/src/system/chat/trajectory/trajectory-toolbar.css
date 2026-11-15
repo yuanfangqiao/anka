@@ -1,0 +1,128 @@
+/* 轨迹工具栏（对齐 DSH TrajectoryToolbar.module.css 的紧凑尺寸）。 */
+.traj-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  box-sizing: border-box;
+  width: 100%;
+  flex: none;
+  min-height: 32px;
+  border-bottom: 0.5px solid var(--line);
+  background: var(--bg-1);
+}
+
+.traj-toolbar-inner {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  gap: 4px 8px;
+}
+
+.traj-toolbar-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.traj-toolbar-toggle,
+.traj-toolbar-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  gap: 4px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.traj-toolbar-action {
+  padding: 0 5px;
+}
+
+.traj-toolbar-toggle:hover,
+.traj-toolbar-action:hover:not(:disabled) {
+  color: var(--text-0);
+  background: var(--glass);
+}
+
+.traj-toolbar-toggle[aria-pressed='true'],
+.traj-toolbar-action[aria-pressed='true'] {
+  color: var(--text-0);
+  background: var(--glass);
+}
+
+.traj-toolbar-action:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.traj-toolbar-toggle:focus-visible,
+.traj-toolbar-action:focus-visible,
+.traj-toolbar-search:focus-within {
+  outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.traj-toolbar-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.traj-toolbar-glyph {
+  color: var(--text-2);
+  font-family: Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 13px;
+}
+
+.traj-toolbar-search {
+  display: flex;
+  flex: 0 1 164px;
+  align-items: center;
+  min-width: 84px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 6px;
+  gap: 4px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-2);
+  background: var(--bg-2);
+}
+
+.traj-toolbar-search-icon {
+  flex: none;
+}
+
+.traj-toolbar-search-input {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text-0);
+  background: transparent;
+  font-size: 11px;
+}
+
+.traj-toolbar-search-input::placeholder {
+  color: var(--text-2);
+}

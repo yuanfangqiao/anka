@@ -1,6 +1,7 @@
-import { hit, scrollable, styleOf, visible, type Surface } from './dom'
+import { MAIN_CANVAS, PRIVATE, hit, scrollable, styleOf, visible, type Surface } from './dom'
+import { clean, controlContext, controlName, controlState, controlValue, identify, type Identity, type Scope } from './semantics'
 
-const NATIVE = 'button,summary,a[href],input:not([type=hidden]),textarea,select,canvas,[data-web-use-target]'
+const NATIVE = 'button,summary,a[href],input:not([type=hidden]),textarea,select,canvas,[draggable=true],[data-web-use-target]'
 const EDITABLE = '[contenteditable]:not([contenteditable="false"])'
 const TEXT_INPUT = new Set(['text', 'search', 'email', 'url', 'tel', 'number'])
 const INTERACTIVE_ROLES = new Set([
@@ -18,11 +19,15 @@ export type ElementDescription = {
   tag?: string
   editable?: boolean
   scrollable?: boolean
+  primaryCanvas?: boolean
+  name?: string
+  context?: Scope[]
+  state?: Record<string, string | boolean>
 }
 
 export function writable(el: Element) {
   if (el.matches(':disabled,[readonly],[aria-disabled=true],[aria-readonly=true]')) return false
-  if (el.matches(EDITABLE)) return true
+  if (el.matches(EDITABLE)) return !el.querySelector(PRIVATE)
   return el.tagName === 'TEXTAREA' ||
     (el.tagName === 'INPUT' && TEXT_INPUT.has((el as HTMLInputElement).type))
 }
@@ -65,29 +70,15 @@ function roleOf(el: Element, weak: boolean, editable: boolean) {
   return weak ? 'clickable' : el.tagName.toLowerCase()
 }
 
-function labelOf(el: Element) {
-  const input = el as HTMLInputElement
-  const canvasName = el.tagName === 'CANVAS'
-    ? (el.id || el.getAttribute('class') || 'canvas') : ''
-  const name = el.getAttribute('aria-label') || input.labels?.[0]?.textContent ||
-    el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('placeholder') ||
-    canvasName
-  const checkbox = el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(input.type)
-  const value = checkbox ? (input.checked ? 'checked' : 'unchecked')
-    : el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'
-      ? input.value
-      : el.matches(EDITABLE) ? el.textContent : ''
-  const raw = name ? (value ? `${name} = ${value}` : name)
-    : (value || el.textContent || '')
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 160)
-}
-
 export function scan(view: Surface) {
   const elements = new Map<string, Element>()
+  const identities = new Map<string, Identity>()
   const descriptions: ElementDescription[] = []
   const weak = new Set<Element>()
   let controls = 0
   let scrolls = 0
+  let bytes = 0
+  const encoder = new TextEncoder()
   const walk = view.doc.createTreeWalker(view.root, NodeFilter.SHOW_ELEMENT)
 
   for (let node = walk.nextNode(), i = 0;
@@ -98,8 +89,6 @@ export function scan(view: Surface) {
     const style = styleOf(view, el)
     if (!visible(view, el, style)) continue
     const canScroll = scrollable(el, style)
-    if (el.matches(':disabled,[aria-disabled=true]') && !canScroll) continue
-
     const strong = isStrong(el)
     const clickable = !strong && isWeak(view, el, style)
     if (strong || clickable || canScroll) {
@@ -108,21 +97,33 @@ export function scan(view: Surface) {
       if (canScroll && scrolls >= MAX_SCROLL) continue
       const id = 'e' + (i + 1)
       const editable = writable(el)
-      elements.set(id, el)
-      descriptions.push({
+      const name = controlName(view, el)
+      const value = controlValue(el)
+      const context = controlContext(view, el)
+      const state = controlState(el)
+      const description = {
         id,
         role: roleOf(el, clickable, editable),
-        label: labelOf(el),
+        label: clean(name && value ? `${name} = ${value}` : name || value || '', 160),
+        name: name || undefined,
+        context: context.length ? context : undefined,
+        state: Object.keys(state).length ? state : undefined,
         tag: el.tagName.toLowerCase(),
         editable: editable || undefined,
         scrollable: canScroll || undefined,
-      })
+        primaryCanvas: el.matches(MAIN_CANVAS) || undefined,
+      }
+      bytes += encoder.encode(JSON.stringify(description)).length + 1
+      if (bytes > 32000) break
+      elements.set(id, el)
+      identities.set(id, identify(view, el, name, context))
+      descriptions.push(description)
       if (strong || clickable) controls++
       if (canScroll) scrolls++
       if (clickable) weak.add(el)
     }
   }
-  return { elements, descriptions }
+  return { elements, descriptions, identities }
 }
 
 export function visibleText(view: Surface) {

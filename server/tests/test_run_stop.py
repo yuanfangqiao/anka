@@ -2,7 +2,7 @@
 import queue
 import unittest
 
-from app.run_manager import Run
+from app.run_manager import MAX_BUFFER, Run
 
 
 class RunStopTests(unittest.TestCase):
@@ -41,6 +41,23 @@ class RunStopTests(unittest.TestCase):
         run.emit({'type': 'text_delta', 'content': 'after'})
         self.assertEqual([e['type'] for e in run.events],
                          ['text_delta', 'stopped', 'done'])
+
+    def test_long_reasoning_stream_keeps_final_reply_and_done(self):
+        run = Run('s4', 'draw a diagram', 'model')
+        _, live = run.subscribe()
+        for _ in range(MAX_BUFFER + 1200):
+            run.emit({'type': 'reasoning_delta', 'content': '.'})
+        run.emit({'type': 'text_delta', 'content': '任务未完成'})
+        run.emit({'type': 'done'})
+
+        self.assertTrue(run.done)
+        self.assertEqual(len(run.events), MAX_BUFFER)
+        replay, subscriber = run.subscribe(MAX_BUFFER + 1200)
+        self.assertIsNone(subscriber)
+        self.assertEqual([ev['type'] for ev in replay], ['text_delta', 'done'])
+        self.assertEqual([ev['seq'] for ev in replay], [MAX_BUFFER + 1201, MAX_BUFFER + 1202])
+        self.assertEqual([live.get_nowait()['seq'] for _ in range(MAX_BUFFER + 1202)],
+                         list(range(1, MAX_BUFFER + 1203)))
 
 
 if __name__ == '__main__':

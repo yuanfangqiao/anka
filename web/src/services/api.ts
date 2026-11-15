@@ -1,3 +1,7 @@
+import type {
+  TrajectoryAttachment, TrajectoryPayload, TrajectoryRawEvent,
+} from '../system/chat/trajectory/types'
+
 export interface Health {
   status: string
   plugins_total: number
@@ -168,8 +172,22 @@ export interface ConnectionTest {
 // M15：多会话（由 append-only 会话日志投影）
 export interface ToolCard {
   name: string
+  id?: string
   args: Record<string, unknown>
   result: string
+  trace?: {
+    app?: string
+    action?: string
+    target?: string
+    source?: string
+    code?: string
+    status: string
+    elapsed_ms: number
+    model: string
+    expected?: string
+    changed_pixels?: number
+    strokes?: number
+  }
 }
 
 export interface SessionSummary {
@@ -183,7 +201,8 @@ export interface SessionMessage {
   role: string
   text: string
   tools: ToolCard[]
-  images?: string[]          // M17.9：用户消息附带的图片（data URL，支持多张）
+  images?: string[]          // M17.9：用户消息附带的图片（API URL / 旧 data URL）
+  attachments?: TrajectoryAttachment[]  // 图片元数据（名称、类型、大小、尺寸）
   reasoning?: string         // M19：该轮模型的思考链（DeepSeek harness 式折叠展示）
   reasoning_ms?: number      // 思考耗时（毫秒），无则前端按块内计时兜底
 }
@@ -236,7 +255,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let detail = ''
     try {
       const body = await res.json()
-      detail = body?.detail?.message ?? ''
+      detail = typeof body?.detail === 'string' ? body.detail : body?.detail?.message ?? ''
     } catch { /* 非 JSON 响应 */ }
     // M18：会话失效统一落登录页（跳过 auth 接口与登录页自身，防重定向循环）
     if (res.status === 401 && !path.startsWith('/api/auth/')
@@ -316,6 +335,10 @@ export const api = {
 
   // M23：模型服务 v2（多提供方 / 模型 / 能力绑定）
   modelService: () => request<ModelService>('/api/model-service'),
+  transcribe: (audio: Blob, signal: AbortSignal) =>
+    request<{ text: string }>('/api/model-service/transcribe', {
+      method: 'POST', headers: { 'Content-Type': audio.type }, body: audio, signal,
+    }),
   probeProvider: (payload: { base_url: string; api_key?: string; model?: string }) =>
     request<ProbeResult>('/api/model-service/probe', {
       method: 'POST',
@@ -383,6 +406,11 @@ export const api = {
   sessions: () => request<SessionSummary[]>('/api/sessions'),
   sessionMessages: (id: string) =>
     request<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`),
+  sessionTrajectory: (id: string) =>
+    request<TrajectoryPayload>(`/api/sessions/${encodeURIComponent(id)}/trajectory`),
+  sessionTrajectoryRaw: (id: string, index: number) =>
+    request<TrajectoryRawEvent>(
+      `/api/sessions/${encodeURIComponent(id)}/trajectory/raw/${encodeURIComponent(String(index))}`),
   deleteSession: (id: string) =>
     request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, {
       method: 'DELETE',

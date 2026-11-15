@@ -1,0 +1,138 @@
+/* 轨迹视图容器（对齐 DSH views.module.css：工具栏 / 时间线 / 账本三段式）。 */
+.traj-root {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--text-0);
+}
+
+.traj-split {
+  position: relative;
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  container: trajectory-table / inline-size;
+}
+
+.traj-details-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: clamp(320px, 38%, 440px);
+  max-width: calc(100% - 280px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.traj-resize {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.traj-resize:hover {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.traj-empty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  padding: 24px;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+}
+
+.traj-empty p {
+  margin: 0;
+  max-width: 360px;
+  line-height: 1.7;
+}
+
+.traj-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  margin-top: 4px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  color: var(--text-1);
+  background: var(--bg-2);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.traj-retry:hover {
+  color: var(--text-0);
+  border-color: var(--text-2);
+}
+
+.traj-details-mobile {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: auto !important;
+  max-width: none;
+  background: var(--bg-0);
+}
+
+@container trajectory-table (max-width: 620px) {
+  .traj-event-column { width: 50px; }
+  .traj-event { padding-right: 3px !important; padding-left: 28px !important; }
+  .traj-kind-slot { width: 19px; }
+  .traj-kind-tag { justify-content: center; width: 19px; padding: 0; }
+  .traj-kind-icon { display: inline-flex; }
+  .traj-kind-label { max-width: 0; opacity: 0; }
+  .traj-turn-label-full { max-width: 0; opacity: 0; }
+  .traj-turn-label-compact { max-width: 64px; opacity: 1; }
+  .traj-request-boundary { left: 6px; }
+}
+
+.traj-row-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  height: 100%;
+}
+
+.traj-row-images {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.traj-row-images img {
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border: 0.5px solid var(--line);
+  border-radius: 3px;
+}
+
+.traj-row-image-more {
+  color: var(--text-2);
+  font-size: 9px;
+}
+

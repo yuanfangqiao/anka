@@ -38,11 +38,30 @@ const ICON: Record<Cls, unknown> = {
   cmd: SquareTerminal, read: FileSearch, write: FileEdit,
   list: FolderTree, plugin: Package, tool: Wrench,
 }
+const WEB_LABEL: Record<string, string> = {
+  web_list_apps: '查看应用列表',
+  web_open_app: '打开应用',
+  web_observe: '观察应用',
+  web_app_action: '执行应用操作',
+  web_tap: '点击页面',
+  web_scroll: '滚动页面',
+  web_fill: '填写内容',
+  web_stroke: '绘制笔画',
+  web_drag: '拖动对象',
+  web_swipe: '滑动页面',
+  web_hover: '悬停',
+  web_press: '按键',
+  web_double_tap: '双击页面',
+}
 
 const entries = computed(() => props.tools.map((t) => ({ t, c: classify(t.name) })))
 
 /** DeepSeek 式摘要：按出现顺序列出不同动作，文件类带数量 */
 const summary = computed(() => {
+  if (entries.value.length === 1) {
+    const name = WEB_LABEL[entries.value[0].t.name]
+    if (name) return name
+  }
   const order: Cls[] = []
   const count: Partial<Record<Cls, number>> = {}
   for (const e of entries.value) {
@@ -69,13 +88,17 @@ const summary = computed(() => {
 const runningLine = computed(() => {
   const t = props.tools.find((x) => x.result === '执行中…')
   if (!t) return ''
-  const c = classify(t.name)
+  const label = WEB_LABEL[t.name] || LABEL[classify(t.name)]
   const arg = argLine(t)
-  return arg ? `正在${LABEL[c]} · ${arg.slice(0, 48)}` : `正在${LABEL[c]}`
+  return arg ? `正在${label} · ${arg.slice(0, 48)}` : `正在${label}`
 })
 
 function argLine(t: ToolCard): string {
+  if (t.trace) {
+    return [t.trace.app, t.trace.action || t.trace.target, t.trace.elapsed_ms + ' ms'].filter(Boolean).join(' · ')
+  }
   const a = t.args ?? {}
+  if (!Object.keys(a).length) return ''
   const v = (a.command as string) ?? (a.path as string) ?? (a.id as string)
     ?? (a.name as string) ?? JSON.stringify(a)
   return String(v).replace(/\s+/g, ' ').slice(0, 80)
@@ -114,13 +137,21 @@ function iconOf(c: Cls) {
       <div v-for="(e, i) in entries" :key="i">
         <p class="flex items-center gap-1.5 text-[11px] font-medium text-ink-1">
           <component :is="iconOf(e.c)" :size="11" class="text-brand-cyan" />
-          {{ LABEL[e.c] }} · <span class="min-w-0 truncate font-mono font-normal text-ink-2">{{ argLine(e.t) }}</span>
+          {{ WEB_LABEL[e.t.name] || LABEL[e.c] }}
+          <span v-if="argLine(e.t)" class="min-w-0 truncate font-mono font-normal text-ink-2">· {{ argLine(e.t) }}</span>
           <Loader2 v-if="e.t.result === '执行中…'" :size="11" class="shrink-0 animate-spin text-brand" />
         </p>
         <pre
           v-if="e.t.result && e.t.result !== '执行中…'"
           class="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-lg bg-bg-0 p-2 font-mono text-[11px] leading-relaxed text-ink-2"
         >{{ e.t.result.slice(0, 2000) }}{{ e.t.result.length > 2000 ? '\n…（已截断）' : '' }}</pre>
+        <p v-if="e.t.trace" class="mt-1 flex flex-wrap gap-x-2 text-[11px] text-ink-2">
+          <span>{{ e.t.trace.model }}</span>
+          <span v-if="e.t.trace.source">{{ { canvas: '画布像素', dom: '页面重绘', structure: '页面结构' }[e.t.trace.source] }}</span>
+          <span v-if="e.t.trace.expected">{{ { page_text: '核对页面提示', field_value: '核对输入值', canvas_change: '核对画布变化' }[e.t.trace.expected] }}</span>
+          <span v-if="e.t.trace.changed_pixels !== undefined">变化 {{ e.t.trace.changed_pixels }} 像素</span>
+          <span v-if="e.t.trace.code">{{ e.t.trace.code }}</span>
+        </p>
       </div>
     </div>
   </div>

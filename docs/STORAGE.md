@@ -48,6 +48,7 @@
 │       ├── knowledge/              # 知识原件
 │       ├── memory/                 # 长期记忆
 │       ├── sessions/               # 对话历史（当前已使用）
+│       └── attachments/            # 会话图片附件（SHA-256 分片、元数据 sidecar）
 │       ├── runs/                   # 任务、子任务与需保留的执行状态
 │       └── artifacts/              # 生成文件与成果
 │
@@ -76,9 +77,12 @@
 | 插件安装事件及已有投影 | data/system/state/ledger* | settings.LEDGER_FILE / LEDGER_SNAPSHOT |
 | 插件修改前的源码副本 | data/system/state/plugin-backups/ | settings.PLUGIN_BACKUP_DIR |
 | 对话历史 | data/ai/sessions/ | settings.SESSIONS_DIR |
+| 会话图片附件 | data/ai/attachments/<sha[:2]>/ | settings.ATTACHMENTS_DIR；内容寻址去重，日志只存 `anka-attachment://<sha>` 引用 |
+| 网页操作步骤摘要 | 对应会话 JSONL | 步骤状态、模型、应用、图源、耗时与停止原因，同会话删除 |
 | 应用数据根 | data/apps/<app-id>/ | settings.app_data_dir(app_id) |
 | Jot 数据库 | data/apps/anka-jot/databases/jot.db | 应用数据根 / databases |
 | Jot 原件及已有缩略图 | data/apps/anka-jot/files/media/ | 应用数据根 / files |
+| Quickdraw 图片 | data/apps/anka-quickdraw/files/images/ | 应用数据根 / files，按 SHA-256 分片和去重 |
 | 番茄数据库 | data/apps/anka-pomodoro/databases/tomato.sqlite3 | 应用数据根 / databases |
 | 登录账号、会话签名密钥 | ~/.anka/users.json、auth_secret | 现有 auth 配置，保持原状 |
 
@@ -106,6 +110,11 @@ files_dir = app_root / 'files'
 例如 Jot 媒体：`/api/apps/anka-jot/files/media/<分片>/<文件>`。
 接口不能访问 databases、其他相邻目录或越界软链接；data 不作为静态目录整体公开。
 Jot 数据库和客户端保留的 `data/media/...` 是逻辑媒体引用，前端转换为上述接口地址，不再对应源码内的物理 data 目录。
+
+Quickdraw 的画布快照存于 `agentos.db`，新图片引用指向 Quickdraw 的 `files/images/`。
+逐笔绘制将计划、下一笔序号和待同步笔画 ID 保存在原有的浏览器画板快照中。
+每笔写入本地快照后发布画布增量，刷新可用待同步记录补发尚未确认的笔画。
+备份或迁移画布时，应同时保留同步库和图片目录。撤销、重做与旧快照可能仍引用已从当前画布移除的图片，删除画布对象时保留原图。
 
 ## 路径与其他运行目录
 

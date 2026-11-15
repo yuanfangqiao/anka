@@ -21,6 +21,7 @@ import json
 from app.cordis import Service
 from app.plugins.web_use import TOOLS as WEB_TOOLS
 from app.web_use.bridge import Observation
+from app.web_use.run_state import WebRun
 
 name = 'agent-loop'
 inject = ['llm', 'tools']
@@ -68,7 +69,7 @@ class AgentLoop(Service):
         super().__init__(ctx, 'agents')
 
     def run(self, user_input, max_turns=100, on_event=None, model='default',
-            system=None, history=None, cancel=None, images=None, allowed_tools=None):
+            system=None, history=None, cancel=None, images=None, allowed_tools=None, web_run: WebRun | None = None):
         emit = on_event or (lambda _ev: None)
         messages = []
         if system is None:
@@ -109,6 +110,8 @@ class AgentLoop(Service):
 
             request_messages = messages + visual_context
             visual_context = []
+            if web_run:
+                web_run.begin_turn()
             for chunk in self.ctx.llm.stream(request_messages, model=model, tools=tools or None):
                 if cancelled():
                     stopped = True
@@ -125,12 +128,22 @@ class AgentLoop(Service):
                 elif ctype == 'tool_call':
                     tool_calls.append(chunk)
 
+            emit({'type': 'thinking_done'})
             if stopped:
                 emit({'type': 'stopped'})
                 return ''.join(text_parts) or STOPPED
 
             if not tool_calls:
-                return ''.join(text_parts)
+                reply = ''.join(text_parts)
+                if not reply.strip() and allowed_tools is not None:
+                    reply = '模型没有返回结果，请查看已执行的操作。'
+                    emit({'type': 'text_delta', 'content': reply})
+                if web_run:
+                    note = web_run.finish()
+                    if note:
+                        emit({'type': 'text_delta', 'content': note})
+                        reply += note
+                return reply
 
             # 1. assistant 消息（含 tool_calls）—— 就地补齐 call_id 供后续引用
             calls = []
@@ -159,29 +172,54 @@ class AgentLoop(Service):
                 name, args = tc['tool'], tc.get('args', {})
                 emit({'type': 'tool_call', 'tool': tc['tool'],
                       'args': {} if allowed_tools is not None else args, 'id': tc['id']})
-                result = ('error: 工具不在本轮授权范围内'
-                          if allowed_tools is not None and name not in allowed_tools
-                          else self.ctx.tools.execute(name, args))
+                trace = None
+                if allowed_tools is not None and name not in allowed_tools:
+                    result = display = 'error: 工具不在本轮授权范围内'
+                elif web_run and name in WEB_TOOLS:
+                    result, display, trace = web_run.execute(self.ctx.tools, name, args)
+                else:
+                    result = self.ctx.tools.execute(name, args)
+                    display = str(result)
                 if isinstance(result, Observation):
-                    visual_context = [{'role': 'user', 'content': [
-                        {'type': 'text', 'text': '下图是上一条 web_observe 返回的网页观察数据。'},
+                    images = []
+                    if result.before_image:
+                        images.extend([
+                            {'type': 'text', 'text': '落笔前的画布区域。'},
+                            {'type': 'image_url', 'image_url': {'url': result.before_image}},
+                        ])
+                    images.extend([
+                        {'type': 'text', 'text': f'工具结果 {tc["id"]} 的观察图。'
+                         + ('这是动作后的同一区域。' if result.before_image else '')},
                         {'type': 'image_url', 'image_url': {'url': result.image}},
-                    ]}]
-                display = str(result)
-                if allowed_tools is not None and name == 'web_observe' and not display.startswith('{"ok": false'):
-                    display = '已读取当前应用画面与交互元素' if isinstance(result, Observation) else '已读取当前应用交互元素'
+                    ])
+                    if not visual_context:
+                        visual_context = [{'role': 'user', 'content': images}]
+                    else:
+                        visual_context[0]['content'].extend(images)
                 emit({'type': 'tool_result', 'tool': tc['tool'],
-                      'result': display})
+                      'id': tc['id'], 'result': display, **({'trace': trace} if trace else {})})
                 messages.append({
                     'role': 'tool',
                     'tool_call_id': tc['id'],
                     'content': str(result),
                 })
+                failure = web_run.repeated_failure(name, result) if trace else None
+                if failure:
+                    web_run.stop_reason = 'repeated_failure'
+                    reply = f'网页操作未完成。多次尝试遇到同一问题：{failure}。'
+                    emit({'type': 'text_delta', 'content': reply})
+                    return reply
 
         # 关键：chat 层只消费 on_event，返回值会被丢弃——
         # 轮数耗尽时必须把提示作为事件发出去，否则 UI 永远空白（M15 前的「卡住」根因之一）
-        emit({'type': 'text_delta', 'content': MAX_TURNS_TEXT})
-        return MAX_TURNS_TEXT
+        reply = MAX_TURNS_TEXT
+        if web_run:
+            web_run.stop_reason = 'turn_limit'
+            note = web_run.limit_note()
+            if note:
+                reply = note + '\n\n' + reply
+        emit({'type': 'text_delta', 'content': reply})
+        return reply
 
 
 def apply(ctx, config):

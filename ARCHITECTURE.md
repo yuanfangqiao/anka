@@ -165,6 +165,9 @@ POST /api/runs/{id}/stop          # M17：立刻广播 stopped/done 并置 cance
 
 GET  /api/sessions              # M15：会话摘要 [{id,title,updated_at,count}]（日志投影）
 GET  /api/sessions/{id}         # M15：会话气泡历史 [{role,text,tools[]}]
+GET  /api/sessions/{id}/trajectory  # 轨迹：turns → groups（第 N 步）→ cells（系统/用户/助手/工具）
+GET  /api/sessions/{id}/trajectory/raw/{index}  # 轨迹原始事件（请求/响应原文）
+GET  /api/attachments/{sha256}      # 会话图片附件（鉴权 + 长缓存）
 DELETE /api/sessions/{id}       # M15：删除会话日志文件
 ```
 
@@ -415,7 +418,7 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 
 - **端点**：任意 OpenAI Chat Completions 兼容服务，`POST {base_url}/chat/completions`，`stream:true` + `tools`；有 Key 时带 Bearer 认证
 - **提供方（Provider）**：一组端点 + 凭证的账号级资源，可同时提供多个模态的模型；`providers.json` 存端点 / 模型清单（含模态、能力标签、启用态）/ 健康状态 / `bindings`，`credentials.json` 按 `provider_id` 存 Key。旧版单端点配置在 `providers.json` 不存在时惰性迁移为 `p_default` 提供方 + `chat` 绑定，首次写操作才落盘
-- **能力绑定**：`bindings[capability] = {provider_id, model_id}`，能力固定为 chat / embedding / tts / asr / image_gen / vision / 3d_gen；`POST /api/chat` 的 `model` 可为裸模型 ID（默认提供方，兼容旧数据）或 `p_xxx::model-id`，`resolve_model_ref()` 解析出端点与凭据
+- **能力绑定**：`bindings[capability] = {provider_id, model_id}`，能力固定为 chat / embedding / tts / asr / image_gen / vision / 3d_gen；`POST /api/chat` 的 `model` 可为裸模型 ID（兼容旧单端点 `p_default`）或 `p_xxx::model-id`，`resolve_model_ref()` 解析出端点与凭据
 - **管理 API**：`GET/POST /api/model-service`、`/providers/{id}`（PATCH/DELETE）、`/providers/{id}/test`、`/models/sync`、模型增删改、`/bindings/{capability}`；变更广播 `settings-changed`
 - **adapter seam**：`llm-openai` 以通配 `'*'` 注册进 `ctx.llm`，请求时按引用路由到对应提供方；逐 chunk 解析 SSE（`delta.content`→`text_delta`、`delta.tool_calls`→`tool_call`），yield 不物化；401/403/404/429 回写提供方健康状态，成功后自动恢复。流式响应必须先 `read()` 再取错误体（httpx 0.28 的 `StreamError` 继承 `RuntimeError`），429/5xx 在未输出内容前按 `Retry-After` 自动重试（最多 3 次）
 - **凭据 seam**：Key 只写不回读、接口只回 masked；env `AGENTOS_OPENAI_BASE_URL` / `AGENTOS_OPENAI_KEY` 只托管 `p_default`，非默认提供方各自解析；保存前探测只使用本次输入的 Key
@@ -437,6 +440,16 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 - **投影**：`session_messages()` 把 OpenAI 格式 messages 转成 UI 气泡（user/assistant 文本 + 工具卡，tool 结果回填到对应 tool_call）
 - **终止**：`Run.cancel`（`threading.Event`）由 run 持有；`POST /api/runs/{id}/stop` 立即广播 `stopped`/`done` 并置 cancel，worker 在下一检查点停下；客户端断连不取消，重连带 `after` 游标续传
 - **单写者**：日志 append-only，只追加不修改；删除即移除整份文件
+
+### 9.4 会话轨迹（Trajectory）
+
+- **只读投影**（`server/app/trajectory.py`）：从 `data/ai/sessions/<id>.jsonl` 投影 `turns → groups（第 N 步）→ cells`；cell 携带 `startedAt`、`timeSeconds`、`inputDetail`、`outputDetail`、`thinkingDetail`、`result`、`raw` 与日志行号。轮次 = 用户消息数，步骤 = 一轮内的 LLM 调用次数；工具结果按同批响应 + 工具名顺序配对，配不上的结果仍单独保留。
+- **数据契约**：`GET /api/sessions/{id}/trajectory` 返回 `{session_id,title,model,started_at,ended_at,stats,turns}`；每个 group 带 `request_line` / `response_line`，前端按需调用 `GET /api/sessions/{id}/trajectory/raw/{index}` 读取该事件原文。`session-log` 新增 `ttft_ms`（请求开始 → 首个流式 chunk），供时间线 TTFT/生成段与检查器计时展示。
+- **网页操作真实调用**：transient 会话写入 `trace/request` / `trace/response` / `trace/tool_result`（不参与 `derive_messages`），保留每次 LLM 请求/响应和视觉上下文图片；`trace/request` 只存 `base + appended` 增量，原文接口按前序事件还原完整 messages，避免每步重复整段历史与截图。`record_web_turn` 的 `request` / `response` 标记 `synthetic`，只服务聊天历史。轨迹优先使用 trace，旧合成记录在无 trace 的轮次继续兼容。
+- **附件层**（`server/app/attachments.py`）：用户上传与网页观察图片按 SHA-256 内容寻址存入 `data/ai/attachments/`，日志只保留 `anka-attachment://<sha>` 引用与元数据（名称 / mime / 字节 / 宽高）；`derive_messages` 在发给模型前按引用还原 data URL，旧日志的内联 data URL 继续兼容。浏览器经 `GET /api/attachments/{id}` 读取（鉴权 + 长缓存），不把 base64 塞进轨迹 JSON。
+- **前端**（`web/src/system/chat/trajectory/`）：`TrajectoryView` 组合工具栏、时间概览、账本与检查器；`timeline.ts` 移植 DSH 的 sequence/duration 投影（空闲压缩、三泳道、缩放/平移/拖选）；`useTrajectoryRecords.ts` 负责摊平、搜索与轮次/调用折叠；`TrajectoryDetails` 提供概述 / 预览 / 原始内容 / 来源 / 请求 / 响应；`AttachmentCard` 按 DSH 样式展示文件名、mime、大小与宽高并支持放大预览；用户与上下文图片在行内显示缩略图；原始请求 / 响应的 JSON 保留附件引用（旧内联 data URL 以占位显示、可展开/复制），并对不可得数据（token 用量、吞吐量）显示「未报告 / 不可用」。
+- **入口**：对话页头部「对话 / 轨迹」页签（`ChatView`），会话切换时重置选择；run 执行期间按 1.5s 轮询日志，步骤完成后自动出现。窄屏下检查器变为全屏抽屉，账本标签退化为图标。
+- **边界**：Anka 会话整份加载，未移植 DSH 的虚拟行与历史分页；Anka 日志没有 token 用量 / compaction / 子调用，对应区域显示「未报告 / 不可用 / 无子调用」，不虚构数据。附件按内容寻址长期保留、不随会话删除自动回收（与 DSH 当前策略一致），后续需要引用计数回收。
 
 ## 7. 关键约束（写代码时必须遵守）
 
@@ -516,6 +529,7 @@ BLE接入按用户最新要求不扫码：页面已有User/Share身份，显式�
 - `settings` 统一解析默认项目根 data 和可覆盖的 ANKA_DATA_DIR/ANKA_PLUGINS_DIR。宿主 config/databases/state、AI sessions 分别有明确路径常量；应用用 `settings.app_data_dir(id)`。
 - Jot 业务库迁至 data/apps/anka-jot/databases，媒体迁至 files/media；番茄库迁至 data/apps/anka-pomodoro/databases。应用代码与数据分离。
 - `/api/apps/<id>/files/<相对路径>` 为登录用户提供媒体 GET/HEAD/Range，限制在 files 内。Jot 的逻辑媒体引用不变，访问由前端映射到该接口。
+- Quickdraw 先通过 `POST /api/sync/quickdraw/image` 持久化图片，再把返回的同源文件地址和图片对象写入画布快照。后端按内容哈希去重，文件落盘后才返回地址，WS 收到画布写入确认后结束保存状态。已有内嵌图片继续读取。
 - 日志仍在 logs，启动 PID 移至 run；插件源码副本在 data/system/state/plugin-backups。cache/workspace 和未来 AI 目录尚无对应写入时不创建。
 - 用户登录账号和签名密钥继续使用 ~/.anka/users.json 与 ~/.anka/auth_secret，原有覆盖方式保持现状。同步和备份方案待定，插件构建机制保持现状。
 
@@ -526,3 +540,28 @@ POST /api/chat 绑定该窗口并占用单任务租约；浏览器宿主复用�
 操作不经过 SSE 重放；HTTP 按请求接收有上限的图像数据，图片在内存中进入下一轮模型。
 观察器覆盖原生控件、`cursor:pointer` 容器和 `contenteditable`；DOM / Canvas 截图都支持 0–1 坐标点击，
 截图失败不影响元素 ID 操作。本地插件 DOM、同源 page iframe 和可读 Canvas 的边界见 [Web Use](docs/WEB-USE.md)。
+应用可给 SDK 命令附加 `{ webUse: '参数及操作说明' }` 供当前窗口的 Web Use 观察发现。
+应用操作沿用当前窗口租约和一次性观察 ID，限制在前台应用公开的命令内。应用负责校验参数与确认写入结果。
+观察凭证跟踪当前应用及其外层滚动容器，并检查应用窗口与落笔画布的坐标映射。
+宿主按控件语义及所属行、分组和弹窗匹配目标，重新命中后执行。动作结果携带应用可见反馈，
+可读画布落笔后对比同一截图区域的像素并签发新观察 ID。前后图经当前命令的临时上传槽传入模型。
+Web Use 的单轮状态限制每次模型决策最多一个页面动作。动作回看比较可见文字、控件和已核对的字段状态。
+结果足够时随动作返回新控件和一次性观察 ID。图像上下文里难以通过结构确认的点击和按键可自动附应用回看图。
+证据不足或发生中断时要求重新观察。
+动作证据按工具调用编号关联。会话日志保存应用、模型、图源、耗时、状态及停止原因等摘要，
+浏览器画面、完整动作参数和读取的页面内容仍用于当前任务。`web_stroke` 接收点列或带直线和三次贝塞尔段的路径，
+宿主将路径映射到图像对应的 CSS 坐标后采样，保留端点和直线转角。同一笔内共享一对按下和抬起事件。
+双击、悬停、按键、拖放和滑动沿用同一租约。滑动发送触摸事件，页面未接管手势且允许滚动时才模拟滚动偏移。
+具备图像观察的坐标动作可附回看图，结构化结果仍说明是否观察到预期。
+应用命令可接收中止信号。网页操作接管、结束或断开时，宿主将中止传到正在执行的 iframe 命令。
+
+## Anka 程序坞对话
+
+`AppShell` 在程序坞位置挂载 `AgentDock`。左侧快捷输入临时替换程序坞，上方完整对话复用 `ChatView`，
+两者和原对话应用共用 `useChat` 会话、草稿及 SSE 订阅。应用工作区维持原 DOM，圆的操作区与程序坞等高。
+网页操作反馈来自真实 WebSocket 命令和任务状态。前端接管时中断动作并清理观察，服务端租约阻止派发，
+继续时以重新观察为前提恢复执行。语音经 `speech-input` 插件和 `/api/model-service/transcribe` 使用已有的语音识别模型绑定。
+操作指针和呼吸边缘由宿主挂载到顶层，应用截图只读取插件区域或画布。指针使用与命中检测相同的 iframe 坐标变换，
+跨同一次任务的观察和思考保留上一次落点。点击前的短滑动仅影响反馈层，执行时重新检查命中。
+深蓝到浅蓝、3px 到 6px 及内侧光晕由同一个循环驱动，任务阶段仅过渡外层强度。
+接管、结束、断开和应用切换清理旧指针。

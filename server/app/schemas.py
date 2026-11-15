@@ -84,7 +84,7 @@ class PluginActionResult(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     model: str = 'default'
-    max_turns: int = 100              # 插件开发类任务需要多轮工具调用（M16：5→20→100）
+    max_turns: int | None = None      # 未指定时由对话模式决定默认轮数
     session_id: str | None = None     # M15：多会话（缺省则新建）
     images: list[str] = []            # M17.9：随消息发送的图片（data URL，支持多张，vision）
     web_client_id: str | None = None  # 显式网页操作模式；只能绑定此用户的在线窗口
@@ -119,7 +119,8 @@ class ChatMessage(BaseModel):
     role: str
     text: str = ''
     tools: list[dict] = []
-    images: list[str] = []            # M17.9：用户消息附带的图片（data URL，支持多张）
+    images: list[str] = []            # M17.9：用户消息附带的图片（API URL / 旧 data URL）
+    attachments: list[dict] = []      # 图片元数据（名称、类型、大小、尺寸）
 
 
 class SessionDetail(BaseModel):

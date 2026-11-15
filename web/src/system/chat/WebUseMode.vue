@@ -4,6 +4,7 @@ import { useToast } from '../../composables/useToast'
 import { connectWebUse, stopWebUse, webUseEnabled, webUseStatus } from '../../runtime/webUse/client'
 
 const { warn } = useToast()
+defineProps<{ compact?: boolean }>()
 
 async function toggle() {
   if (webUseEnabled.value) { stopWebUse(); return }
@@ -25,6 +26,8 @@ async function toggle() {
     title="开启后，发送的对话可操作当前 Anka 窗口内的插件"
     @click="toggle">
     <MousePointer2 :size="13" aria-hidden="true" />
-    {{ webUseStatus === 'connecting' ? '连接中…' : webUseEnabled ? '网页操作已开' : '网页操作' }}
+    <span :class="{ 'max-sm:sr-only': compact }">
+      {{ webUseStatus === 'connecting' ? '连接中…' : webUseEnabled ? '网页操作已开' : '网页操作' }}
+    </span>
   </button>
 </template>

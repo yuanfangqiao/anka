@@ -2,8 +2,9 @@ import { getCurrentScope, onScopeDispose } from 'vue'
 import type { AppState, LifecycleEvent } from './contracts'
 
 type Listener = (value: any) => void
+export type CommandHandler = (args: any, context?: { signal: AbortSignal }) => any
 const subscriptions = new Map<string, Set<{ owner: string; callback: Listener }>>()
-const commands = new Map<string, { owner: string; handler: (args: any) => any }>()
+const commands = new Map<string, { owner: string; name: string; handler: CommandHandler; webUse?: string }>()
 const guards = new Map<string, Set<() => boolean | string | Promise<boolean | string>>>()
 
 export function owned(owner: string, dispose: () => void) {
@@ -42,22 +43,37 @@ export function eventTopic(name: string) {
   return `event:${name}`
 }
 
-export function registerCommand(owner: string, name: string, handler: (args: any) => any) {
+export function registerCommand(owner: string, name: string, handler: CommandHandler, webUse?: string) {
   if (!/^[\w.-]{1,80}$/.test(name)) throw new Error('无效的命令名称')
+  if (webUse !== undefined && (typeof webUse !== 'string' || !webUse.trim() || webUse.length > 1600)) {
+    throw new Error('网页操作说明须为 1–1600 字')
+  }
   const key = `${owner}:${name}`
   if (commands.has(key)) throw new Error(`命令已存在: ${key}`)
-  const command = { owner, handler }
+  const command = { owner, name, handler, webUse }
   commands.set(key, command)
   return owned(owner, () => { if (commands.get(key) === command) commands.delete(key) })
 }
 
-export async function executeCommand(key: string, args?: unknown) {
+export async function executeCommand(key: string, args?: unknown, signal?: AbortSignal) {
   const command = commands.get(key)
   if (!command) throw new Error(`命令不可用: ${key}`)
-  return command.handler(structuredClone(args))
+  signal?.throwIfAborted()
+  return command.handler(structuredClone(args), signal ? { signal } : undefined)
 }
 
 export function listCommands() { return [...commands.keys()] }
+
+export function webUseActions(owner: string) {
+  return [...commands.values()].filter(command => command.owner === owner && command.webUse)
+    .slice(0, 12).map(({ name, webUse }) => ({ name, description: webUse! }))
+}
+
+export function executeWebUseAction(owner: string, name: string, args: unknown, signal: AbortSignal) {
+  const key = `${owner}:${name}`
+  if (!commands.get(key)?.webUse) throw new Error('当前应用没有公开这个网页操作')
+  return executeCommand(key, args, signal)
+}
 
 export function beforeClose(owner: string, guard: () => boolean | string | Promise<boolean | string>) {
   const set = guards.get(owner) ?? new Set()

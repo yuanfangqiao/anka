@@ -12,13 +12,20 @@ import { downscaleImage } from '../../services/screenCapture'
 import type { ToolCard } from '../../services/api'
 import WebUseMode from './WebUseMode.vue'
 import { webUseEnabled } from '../../runtime/webUse/client'
+import TrajectoryView from './trajectory/TrajectoryView.vue'
 
 const {
-  sending, tick, models, currentModel, displayMessages,
+  draft, sending, tick, models, currentModel, displayMessages, activeSessionId,
   loadModels, selectModel, refreshSessions, restoreRuns, send, stop,
 } = useChat()
 
-const draft = ref('')
+const tab = ref<'chat' | 'trajectory'>('chat')
+const VIEW_TABS = [{ id: 'chat', label: '对话' }, { id: 'trajectory', label: '轨迹' }] as const
+
+const props = defineProps<{ embedded?: boolean }>()
+const emit = defineEmits<{ webSend: [] }>()
+const composer = ref<HTMLInputElement>()
+defineExpose({ focus: () => composer.value?.focus({ preventScroll: true }) })
 const listEl = ref<HTMLElement>()
 const panelOpen = ref(false)
 
@@ -27,9 +34,9 @@ const panelOpen = ref(false)
 
 // M17：离开页面不再终止——run 在服务端常驻执行，过程面板全程可见；
 // 刷新页面后 restoreRuns 重挂活动 run 并重放事件重建现场
-onMounted(() => { loadModels(); refreshSessions(); restoreRuns() })
+onMounted(() => { loadModels(); if (!props.embedded) { refreshSessions(); restoreRuns() } })
 
-watch(tick, scrollBottom)
+watch(tick, () => { if (tab.value === 'chat') scrollBottom() })
 
 async function scrollBottom() {
   await nextTick()
@@ -42,6 +49,7 @@ function submit() {
   draft.value = ''
   const images = [...pendingImages.value]
   pendingImages.value = []
+  if (webUseEnabled.value) emit('webSend')
   send(text || (webUseEnabled.value ? '请根据这些图片操作网页' : '请根据这些图片进行修改'),
     images, webUseEnabled.value)
 }
@@ -153,17 +161,67 @@ function segmentsOf(m: ChatMsg): Seg[] {
       <header v-if="isMobile" class="flex items-center gap-2">
         <button
           type="button"
-          class="flex h-9 w-9 items-center justify-center rounded-xl bg-glass text-ink-1 border border-line transition-all duration-micro active:scale-90 cursor-pointer"
+          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-glass text-ink-1 border border-line transition-all duration-micro active:scale-90 cursor-pointer"
           aria-label="打开会话栏"
           @click="panelOpen = true"
         >
           <PanelLeftOpen :size="17" />
         </button>
-        <h1 class="text-[22px] font-bold tracking-tight">对话</h1>
+        <h1 class="shrink-0 text-[22px] font-bold tracking-tight">对话</h1>
+        <div
+          v-if="!embedded"
+          class="ml-auto flex shrink-0 items-center gap-1"
+          role="tablist"
+          aria-label="对话视图"
+        >
+          <button
+            v-for="item in VIEW_TABS"
+            :key="item.id"
+            type="button"
+            role="tab"
+            :aria-selected="tab === item.id"
+            class="relative h-8 shrink-0 whitespace-nowrap px-2 text-[12px] transition-colors duration-micro cursor-pointer"
+            :class="tab === item.id ? 'text-brand' : 'text-ink-2 hover:text-ink-0'"
+            @click="tab = item.id"
+          >
+            {{ item.label }}
+            <span
+              v-if="tab === item.id"
+              class="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-brand"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </header>
 
-      <!-- 头部：右上角紧凑模型选择（M17.6：删标题/契约文案，宽度 1/3、高度压缩） -->
-      <div class="flex shrink-0 items-center justify-end gap-2">
+      <!-- 头部：左侧「对话 / 轨迹」切换，右侧紧凑模型选择（M17.6） -->
+      <div class="flex shrink-0 items-center justify-between gap-2">
+        <div
+          v-if="!isMobile && !embedded"
+          class="flex items-center gap-1"
+          role="tablist"
+          aria-label="对话视图"
+        >
+          <button
+            v-for="item in VIEW_TABS"
+            :key="item.id"
+            type="button"
+            role="tab"
+            :aria-selected="tab === item.id"
+            class="relative h-8 shrink-0 whitespace-nowrap px-2 text-[12px] transition-colors duration-micro cursor-pointer"
+            :class="tab === item.id ? 'text-brand' : 'text-ink-2 hover:text-ink-0'"
+            @click="tab = item.id"
+          >
+            {{ item.label }}
+            <span
+              v-if="tab === item.id"
+              class="absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-brand"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+        <span v-else></span>
+        <div class="ml-auto flex min-w-0 items-center gap-2">
         <WebUseMode />
         <BaseCard class="!rounded-full !p-1">
           <select
@@ -176,9 +234,16 @@ function segmentsOf(m: ChatMsg): Seg[] {
             <option v-for="m in models" :key="m.id" :value="m.id">{{ m.name }}</option>
           </select>
         </BaseCard>
+        </div>
       </div>
 
-      <div ref="listEl" class="stagger flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      <TrajectoryView
+        v-if="tab === 'trajectory'"
+        :session-id="activeSessionId"
+        class="min-h-0 flex-1"
+      />
+
+      <div v-else ref="listEl" class="stagger flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
         <div
           v-if="!displayMessages.length"
           class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-ink-2"
@@ -312,6 +377,7 @@ function segmentsOf(m: ChatMsg): Seg[] {
           />
           <ImagePlus v-if="pendingImages.length" :size="15" class="shrink-0 text-brand" />
           <input
+            ref="composer"
             v-model="draft"
             type="text"
             :placeholder="pendingImages.length ? '描述对这些图片的修改要求…' : '给 Agent 发条消息…（可粘贴或 + 添加图片）'"

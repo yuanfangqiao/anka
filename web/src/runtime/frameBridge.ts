@@ -14,14 +14,27 @@ export function attachFrameBridge(frame: HTMLIFrameElement, appId: string) {
     const channel = new MessageChannel()
     const port = channel.port1
     const disposers: Array<() => void> = []
-    const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+    const pending = new Map<string, { resolve: (value: any) => void; fail: (error: Error) => void }>()
     let serial = 0
     let closed = false
     const send = (data: unknown) => { if (!closed) port.postMessage(data) }
-    const request = (method: string, params?: unknown) => new Promise<any>((resolve, reject) => {
+    const request = (method: string, params?: unknown, signal?: AbortSignal) => new Promise<any>((resolve, reject) => {
+      signal?.throwIfAborted()
       const id = 'host:' + ++serial
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error('应用响应超时')) }, 10000)
-      pending.set(id, { resolve, reject, timer })
+      const cleanup = () => {
+        clearTimeout(timer)
+        pending.delete(id)
+        signal?.removeEventListener('abort', abort)
+      }
+      const fail = (error: Error) => {
+        cleanup()
+        send({ type: 'cancel', id })
+        reject(error)
+      }
+      const abort = () => fail(signal?.reason ?? new Error('应用操作已中断'))
+      const timer = setTimeout(() => fail(new Error('应用响应超时')), 10000)
+      pending.set(id, { resolve: value => { cleanup(); resolve(value) }, fail })
+      signal?.addEventListener('abort', abort, { once: true })
       send({ type: 'request', id, method, params })
     })
     const navigation = frameNavigation(appId, route => send({ type: 'event', name: 'route', data: route }))
@@ -46,7 +59,9 @@ export function attachFrameBridge(frame: HTMLIFrameElement, appId: string) {
       'storage.remove': p => services.storage.remove(p.key),
       'commands.execute': p => services.commands.execute(p.name, p.args),
       'commands.register': p => {
-        const stop = services.commands.register(p.name, args => request('command', { name: p.name, args }))
+        const stop = services.commands.register(p.name, (args, context) =>
+          request('command', { name: p.name, args }, context?.signal),
+          { webUse: p.webUse })
         disposers.push(stop)
       },
       'beforeClose': () => {
@@ -58,8 +73,7 @@ export function attachFrameBridge(frame: HTMLIFrameElement, appId: string) {
       if (data.type === 'response') {
         const item = pending.get(data.id)
         if (!item) return
-        clearTimeout(item.timer); pending.delete(data.id)
-        data.error ? item.reject(new Error(String(data.error))) : item.resolve(data.result)
+        data.error ? item.fail(new Error(String(data.error))) : item.resolve(data.result)
         return
       }
       if (data.type !== 'request') return
@@ -76,11 +90,11 @@ export function attachFrameBridge(frame: HTMLIFrameElement, appId: string) {
     }
     disposers.push(watch(services.theme, theme => send({ type: 'event', name: 'theme', data: theme })))
     disconnect = () => {
+      for (const item of pending.values()) item.fail(new Error('应用已断开'))
       closed = true
       for (const stop of disposers) stop()
       for (const stop of subscriptions.values()) stop()
-      for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error('应用已断开')) }
-      pending.clear(); port.close()
+      port.close()
     }
     frame.contentWindow!.postMessage({ source: 'anka-host', version: 1, type: 'connected',
       nonce: event.data.nonce, appId, state: services.lifecycle.state.value, theme: services.theme.value,
