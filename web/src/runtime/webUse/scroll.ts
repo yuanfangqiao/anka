@@ -1,5 +1,4 @@
-import { moveCursor } from './cursor'
-import { allowed, reachablePoint, scrollable, settle, styleOf, type Surface } from './dom'
+import { allowed, scrollable, settle, styleOf, type Surface } from './dom'
 import { WebUseActionError } from './errors'
 import { modalAllows } from './semantics'
 
@@ -41,8 +40,6 @@ export async function scroll(view: Surface, target: Element | undefined, element
   const scroller = target ? scopedScroller(view, target, dx, dy)
     : [...elements].find(el => scopedScroller(view, el, dx, dy) === el) ?? viewportScroller(view)
   if (!scroller) throw new WebUseActionError('scroll_target_unavailable', '指定区域无法按这个方向滚动，请重新选择滚动目标')
-  const point = reachablePoint(view, scroller)
-  if (point) moveCursor(view, point)
   const movement = await scrollBy(scroller, dx, dy, signal)
   return { performed: 'scroll', ...movement, observeAgain: true,
     feedback: { status: movement.dx || movement.dy ? 'confirmed' : 'unconfirmed' } }

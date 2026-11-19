@@ -1,11 +1,8 @@
 import { ref, watch } from 'vue'
 import { authUser } from '../../composables/useAuth'
-import { appRuntime } from '../appRuntime'
-import { resetCursor } from './cursor'
-import type { Surface } from './dom'
+import { clearCursorClick, resetCursor } from './cursor'
 import { makeExecutor } from './execute'
 import { WebUseActionError } from './errors'
-import { sameSurface } from './observationState'
 
 export const webUseEnabled = ref(false)
 export const webUseStatus = ref<'off' | 'connecting' | 'ready'>('off')
@@ -21,12 +18,7 @@ let heartbeat: number | undefined
 let activeLease: string | undefined
 let inputFrame: Document | undefined
 const inputEvents = ['pointerdown', 'keydown', 'wheel'] as const
-let activeSurface: Surface | undefined
-const executor = makeExecutor(view => {
-  if (activeSurface && !sameSurface(activeSurface, view)) resetCursor()
-  activeSurface = view
-  watchFrame(view.frame ? view.doc : undefined)
-})
+const executor = makeExecutor(view => watchFrame(view.frame ? view.doc : undefined))
 
 function handleManualInput(event: Event) {
   if (!event.isTrusted || !webUseRunId.value) return
@@ -51,7 +43,6 @@ function resetRun() {
   resetCursor()
   executor.clear()
   watchFrame()
-  activeSurface = undefined
   activeLease = undefined
   webUseRunId.value = ''
   webUseCommand.value = ''
@@ -112,7 +103,6 @@ export function resumeWebUse() {
 }
 
 watch(authUser, user => { if (!user) stopWebUse() })
-watch(() => appRuntime.state.activeId, id => { if (activeSurface?.appId !== id) resetCursor() })
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') stopWebUse()
 })
@@ -160,7 +150,7 @@ export function connectWebUse(): Promise<string> {
       if (!ready || !webUseEnabled.value) return
       if (msg.type === 'cancel' && msg.id === commandId) {
         abortCommand?.abort()
-        resetCursor()
+        clearCursorClick()
         executor.clear()
         return
       }
@@ -178,7 +168,6 @@ export function connectWebUse(): Promise<string> {
       const controller = new AbortController()
       abortCommand = controller
       webUseCommand.value = msg.command
-      if (msg.command === 'open_app' && msg.args?.appId !== activeSurface?.appId) resetCursor()
       webUseActivity.value = ['observe', 'list_apps'].includes(msg.command) ? 'observing' : 'acting'
       const reply = (value: object) => {
         if (socket === ws && ws.readyState === WebSocket.OPEN && !controller.signal.aborted) {

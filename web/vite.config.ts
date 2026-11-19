@@ -168,6 +168,7 @@ export default defineConfig({
         runtimeCaching: [
           { urlPattern: /\/(?:api\/devices|v1\/device|controller)(?:\/|\?|$)/i, handler: 'NetworkOnly', method: 'GET' },
           { urlPattern: /\/api\/rooms\//i, handler: 'NetworkOnly', method: 'GET' },
+          { urlPattern: /\/api\/plugins(?:\/available)?(?:\?|$)/i, handler: 'NetworkOnly', method: 'GET' },
           {
             urlPattern: /\/api\/.*/i,
             handler: 'NetworkFirst',

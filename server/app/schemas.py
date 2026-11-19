@@ -53,6 +53,10 @@ class InstallResult(BaseModel):
     code: str | None = None       # P1：稳定错误码（E_*），成功时为 None
 
 
+class GitInstallRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class AppInfo(BaseModel):
     """GET /api/apps —— 前端宿主加载清单（仅已安装的 app 插件）"""
     id: str

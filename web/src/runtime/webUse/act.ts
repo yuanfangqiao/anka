@@ -1,4 +1,4 @@
-import { clickCursor, moveCursor } from './cursor'
+import { clickCursor, trackPointer } from './cursor'
 import { allowed, hit, settle, topPoint, type Surface } from './dom'
 import { WebUseActionError } from './errors'
 import { writable } from './observe'
@@ -25,12 +25,15 @@ export function click(view: Surface, target: Element, x: number, y: number, coun
   const win = view.doc.defaultView as Window & typeof globalThis
   const element = target as HTMLElement
   if (typeof element.focus === 'function') element.focus({ preventScroll: true })
-  const base: MouseEventInit = {
+  const init: MouseEventInit = {
     bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
     button: 0, detail: 1, view: win,
   }
+  // MouseEvent can quantize client coordinates. Check and show the point the page receives.
+  const { clientX, clientY } = new win.MouseEvent('click', init)
+  const base = { ...init, clientX, clientY }
   const reachable = () => {
-    const actual = hit(view, x, y)
+    const actual = hit(view, clientX, clientY)
     return actual && target.contains(actual) && modalAllows(view, actual)
   }
   const obstructed = () => new WebUseActionError('target_obstructed', '聚焦后点击位置已被遮挡')
@@ -43,12 +46,13 @@ export function click(view: Surface, target: Element, x: number, y: number, coun
       if (detail > 1) return
       throw obstructed()
     }
-    const cursorPosition = topPoint(view, x, y)
+    const clicked = new win.MouseEvent('click', event)
+    const cursorPosition = topPoint(view, clicked.clientX, clicked.clientY)
     target.dispatchEvent(pointerEvent(win, 'pointerdown', { ...event, buttons: 1 }))
     target.dispatchEvent(new win.MouseEvent('mousedown', { ...event, buttons: 1 }))
     target.dispatchEvent(pointerEvent(win, 'pointerup', { ...event, buttons: 0 }))
     target.dispatchEvent(new win.MouseEvent('mouseup', { ...event, buttons: 0 }))
-    target.dispatchEvent(new win.MouseEvent('click', { ...event, buttons: 0 }))
+    target.dispatchEvent(clicked)
     clickCursor(cursorPosition)
   }
   if (count === 2 && allowed(view, target)) {
@@ -144,10 +148,11 @@ export async function stroke(view: Surface, target: Element, points: Point[],
   check(first, true)
   target.dispatchEvent(pointerEvent(win, 'pointerover', at(first, 0)))
   check(first, true)
-  target.dispatchEvent(pointerEvent(win, 'pointerdown', at(first, 1)))
+  const down = pointerEvent(win, 'pointerdown', at(first, 1))
+  trackPointer(view, down)
+  target.dispatchEvent(down)
   started()
   target.dispatchEvent(new win.MouseEvent('mousedown', at(first, 1)))
-  moveCursor(view, first)
   let point = first
   try {
     for (let i = 1; i < points.length; i++) {
@@ -157,9 +162,10 @@ export async function stroke(view: Surface, target: Element, points: Point[],
       signal.throwIfAborted()
       point = points[i]
       check(point, frame)
-      target.dispatchEvent(pointerEvent(win, 'pointermove', at(point, 1)))
+      const move = pointerEvent(win, 'pointermove', at(point, 1))
+      trackPointer(view, move)
+      target.dispatchEvent(move)
       target.dispatchEvent(new win.MouseEvent('mousemove', at(point, 1)))
-      moveCursor(view, point)
     }
     target.dispatchEvent(pointerEvent(win, 'pointerup', at(point, 0)))
     target.dispatchEvent(new win.MouseEvent('mouseup', at(point, 0)))

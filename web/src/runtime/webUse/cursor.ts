@@ -1,9 +1,8 @@
 import { shallowRef } from 'vue'
-import { settle, topPoint, type Surface } from './dom'
-import { wait } from './actionReview'
+import { topPoint, type Surface } from './dom'
 import type { Point } from './act'
 
-export const agentCursor = shallowRef<(Point & { gliding?: boolean })>()
+export const agentCursor = shallowRef<Point>()
 export const agentClick = shallowRef<(Point & { key: number })>()
 let next: Point | undefined
 let frame = 0
@@ -20,39 +19,31 @@ function queuePosition(point: Point) {
   })
 }
 
-export function moveCursor(view: Surface, point: Point) {
-  queuePosition(topPoint(view, point.x, point.y))
+export function trackPointer(view: Surface, event: Pick<MouseEvent, 'clientX' | 'clientY'>) {
+  queuePosition(topPoint(view, event.clientX, event.clientY))
 }
 
-/** A visual approach from the last actual position. Input still requires a fresh hit check. */
-export async function approachCursor(position: Point, signal: AbortSignal, act: () => void) {
-  const previous = agentCursor.value
-  if (previous && Math.hypot(previous.x - position.x, previous.y - position.y) > 12 &&
-      !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    agentCursor.value = { ...position, gliding: true }
-    try {
-      await settle(signal)
-      await wait(165, signal)
-      act()
-    } catch (error) {
-      if (!signal.aborted && agentCursor.value?.gliding) agentCursor.value = previous
-      throw error
-    }
-  } else act()
-}
-
-export function clickCursor(point: Point) {
-  queuePosition(point)
-  agentClick.value = { ...point, key: ++sequence }
-  window.clearTimeout(pulseTimer)
-  pulseTimer = window.setTimeout(() => { agentClick.value = undefined }, 340)
-}
-
-export function resetCursor() {
+function cancelPendingMove() {
   cancelAnimationFrame(frame)
   frame = 0
   next = undefined
+}
+
+export function clickCursor(point: Point) {
+  cancelPendingMove()
+  agentCursor.value = point
+  agentClick.value = { ...point, key: ++sequence }
   window.clearTimeout(pulseTimer)
-  agentCursor.value = undefined
+  pulseTimer = window.setTimeout(clearCursorClick, 340)
+}
+
+export function clearCursorClick() {
+  window.clearTimeout(pulseTimer)
   agentClick.value = undefined
+}
+
+export function resetCursor() {
+  cancelPendingMove()
+  clearCursorClick()
+  agentCursor.value = undefined
 }

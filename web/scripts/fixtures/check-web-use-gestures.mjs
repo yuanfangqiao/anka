@@ -61,8 +61,15 @@ async function checkCurves(context, page, base, viewport) {
   if (reduceMotion) await page.emulateMedia({ reducedMotion: 'reduce' })
   // Trace feedback from the host DOM across the full run, including short-lived events.
   const trace = () => {
-    const seen = window.feedbackTrace = { clicks: [], cursor: [], glides: 0, gaps: 0 }
-    let pulse, position, cursorClass
+    const seen = window.feedbackTrace = { clicks: [], cursor: [], gaps: 0, parked: false }
+    let pulse, position
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style')
+      style.textContent = 'iframe[data-web-use-frame="web-use-gestures"] { width: calc(100% - .625px); ' +
+        'height: calc(100% - .625px); border: 2px solid transparent; transform-origin: top left; ' +
+        'transform: translate(.375px, .625px) scale(.97) }'
+      document.head.append(style)
+    })
     new MutationObserver(() => {
       const click = document.querySelector('.agent-web-click')
       const cursor = document.querySelector('.agent-web-cursor')
@@ -70,16 +77,17 @@ async function checkCurves(context, page, base, viewport) {
       if (click && click !== pulse) {
         pulse = click
         const box = click.getBoundingClientRect()
-        seen.clicks.push({ x: box.x, y: box.y, animation: getComputedStyle(click, '::after').animationName })
+        const tip = cursor?.querySelector('.agent-web-cursor-tip')?.getBoundingClientRect()
+        seen.clicks.push({ x: box.x, y: box.y, tipX: tip?.x, tipY: tip?.y,
+          animation: getComputedStyle(click, '::after').animationName })
       }
       if (cursor && cursor.style.transform !== position) {
         position = cursor.style.transform
         const box = cursor.getBoundingClientRect()
         seen.cursor.push({ x: box.x, y: box.y, pointerEvents: getComputedStyle(cursor).pointerEvents })
       }
-      if (cursor?.classList.contains('gliding') && cursorClass !== cursor.className) seen.glides++
-      cursorClass = cursor?.className
-      if (edge && seen.clicks.length && !cursor && !click) seen.gaps++
+      if (cursor?.classList.contains('parked') && !seen.clicks.length) seen.parked = true
+      if (edge && seen.clicks.length && (!cursor || cursor.classList.contains('parked')) && !click) seen.gaps++
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-phase'] })
   }
   // addInitScript also installs the observer on the full /chat reload.
@@ -89,32 +97,35 @@ async function checkCurves(context, page, base, viewport) {
     // Hold only the DOM screenshot from the successful toolbar click so its pulse can be inspected.
     const ring = page.locator('.agent-web-click')
     await ring.waitFor({ state: 'attached' })
-    const breath = page.locator('.agent-web-breath')
-    const phases = await breath.evaluate(el => {
-      const animation = el.getAnimations()[0]
-      if (!animation) return [getComputedStyle(el).boxShadow]
-      animation.pause()
-      const result = [0, 800, 1634, 2700, 3799].map(time => {
-        animation.currentTime = time
-        return getComputedStyle(el).boxShadow
-      })
-      animation.play()
-      return result
-    })
+    const edge = page.locator('.agent-web-edge')
+    assert.equal(await edge.evaluate(el => getComputedStyle(el, '::after').opacity), '0.5')
     if (reduceMotion) {
-      assert.equal(phases.length, 1)
-      assert.match(phases[0], /0px 0px 0px 4px inset/)
-    } else {
-      assert.match(phases[0], /rgb\(36, 86, 200\) 0px 0px 0px 3px inset/)
-      assert.match(phases[2], /rgb\(122, 206, 255\) 0px 0px 0px 6px inset/)
-      assert.match(phases[4], /rgb\(36, 86, 200\) 0px 0px 0px 3px inset/)
-      assert.ok(parseFloat(phases[1].match(/0px 0px 0px ([\d.]+)px inset/)[1]) > 3)
-      assert.ok(parseFloat(phases[3].match(/0px 0px 0px ([\d.]+)px inset/)[1]) < 6)
+      assert.equal(await edge.evaluate(el => getComputedStyle(el).animationName), 'none')
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
     }
-    if (process.env.ANKA_DOCK_SCREENSHOTS) {
-      const dir = new URL('../../../.screenshots/dock-agent/', import.meta.url)
-      await mkdir(dir, { recursive: true })
-      await page.screenshot({ path: new URL('web-use-cursor-' + viewport.width + '.png', dir).pathname })
+    try {
+      const gradients = []
+      for (const time of [0, 3000]) {
+        gradients.push(await edge.evaluate((el, time) => {
+          const flow = el.getAnimations().find(animation => animation.animationName?.startsWith('agent-edge-flow'))
+          flow.pause()
+          flow.currentTime = time
+          return ['::before', '::after'].map(layer => getComputedStyle(el, layer).backgroundImage)
+        }, time))
+        if (process.env.ANKA_DOCK_SCREENSHOTS) {
+          const dir = new URL('../../../.screenshots/dock-agent/', import.meta.url)
+          await mkdir(dir, { recursive: true })
+          await page.screenshot({ path: new URL('web-use-edge-' + viewport.width + '-' + time + '.png', dir).pathname })
+        }
+      }
+      for (const [border, glow] of gradients) {
+        assert.match(border, /^conic-gradient/)
+        assert.equal(border, glow)
+      }
+      assert.notEqual(gradients[0][0], gradients[1][0], '蓝青紫渐变在边框上流动')
+    } finally {
+      if (reduceMotion) await page.emulateMedia({ reducedMotion: 'reduce' })
+      else await edge.evaluate(el => el.getAnimations().forEach(animation => animation.play()))
     }
     await route.continue()
   }
@@ -150,14 +161,39 @@ async function checkCurves(context, page, base, viewport) {
 
     const seen = await page.evaluate(() => window.feedbackTrace)
     assert.equal(seen.clicks.length, 3, '三次点击各产生一圈，聚焦时被拦截的按钮不产生光圈')
-    assert.ok(Math.hypot(seen.clicks[0].x - click[0], seen.clicks[0].y - click[1]) < 1)
+    for (const entry of seen.clicks) {
+      assert.ok(Math.hypot(entry.x - entry.tipX, entry.y - entry.tipY) < .05, '箭头尖端和点击光圈同帧对齐')
+    }
+    await page.mouse.move(seen.clicks[0].x, seen.clicks[0].y)
+    const native = await frame.locator('body').evaluate(el => el.ownerDocument.defaultView.nativePointer)
+    assert.ok(native && Math.hypot(native[0] - click[0], native[1] - click[1]) < .75,
+      JSON.stringify({ native, click, host: seen.clicks[0] }))
     assert.match(seen.clicks[0].animation, reduceMotion ? /^none$/ : /^agent-click/)
     assert.ok(seen.cursor.length > 6 && seen.cursor.every(point => point.pointerEvents === 'none'))
-    assert.equal(seen.gaps, 0, '同一任务内等待、观察和执行时光标持续可见')
-    assert.equal(seen.glides, reduceMotion ? 0 : 2)
+    assert.ok(seen.parked, '首个坐标动作前显示待命指针')
+    assert.equal(seen.gaps, 0, '等待、观察和切换应用时保留真实落点')
     await page.locator('.agent-web-cursor').waitFor({ state: 'detached' })
     await page.locator('.agent-web-edge').waitFor({ state: 'detached' })
-    console.log('PASS ' + viewport.width + '：逐步回看、持续光标、点击滑入、落点及蓝边呼吸')
+    await page.locator('.agent-result').getByRole('button', { name: '打开对话' }).click()
+    const chat = page.getByRole('region', { name: 'Anka 对话窗口' })
+    const report = chat.locator('.chat-markdown').filter({ hasText: '集成测试报告' })
+    const heading = report.getByRole('heading', { name: '集成测试报告' })
+    await heading.waitFor()
+    assert.equal(await report.locator('table strong').textContent(), '版本号')
+    assert.equal(await report.locator('table code').textContent(), '1.6.0-rc.1054')
+    assert.equal(await report.locator('pre code').textContent(), '286 / 286 通过\n')
+    assert.equal(await report.getByRole('link', { name: '查看报告' }).getAttribute('href'), 'https://example.com/report')
+    assert.equal(await report.locator('#markdown-raw').count(), 0)
+    assert.match(await report.textContent(), /<b id="markdown-raw">原样文本<\/b>/)
+    if (process.env.ANKA_DOCK_SCREENSHOTS) {
+      const dir = new URL('../../../.screenshots/dock-agent/', import.meta.url)
+      await heading.scrollIntoViewIfNeeded()
+      await page.screenshot({
+        path: new URL('web-use-markdown-' + viewport.width + '.png', dir).pathname,
+        animations: 'disabled',
+      })
+    }
+    console.log('PASS ' + viewport.width + '：Markdown 报告、跨应用持续光标、点击落点及流动渐变边框')
   } finally {
     await page.unroute('**/api/web-use/image/**', clickReview)
     if (reduceMotion) await page.emulateMedia({ reducedMotion: 'no-preference' })

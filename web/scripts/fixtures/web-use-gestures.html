@@ -6,6 +6,7 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; min-height: 100%; }
   body { background: #eee; padding: 16px; font: 16px system-ui; }
+  #ink { transform: translate(.6875px, .5625px); }
   #slides, #horizontal, #vertical { width: min(300px, 100%); margin: 8px 0; border: 1px solid #555; }
   #slides { touch-action: none; height: 60px; display: grid; place-items: center; background: #def; }
   #horizontal { height: 48px; overflow-x: auto; overflow-y: hidden; }
@@ -26,7 +27,12 @@
 <canvas width="280" height="120" aria-label="蓝绿画板"></canvas>
 <button id="visual" onclick="this.style.background = '#74adff'">改变外观</button>
 <output id="result"></output>
+<script src="/anka-sdk.js"></script>
 <script>
+  window.anka.commands.register('show-report', async () => {
+    await window.anka.navigation.push('/report')
+    return { opened: true }
+  }, { webUse: '打开测试报告页' })
   const slides = document.querySelector('#slides')
   const slide = document.querySelector('#slide')
   let start, last, page = 1
@@ -70,9 +76,7 @@
   })
   document.querySelector('#ink').addEventListener('click', event => {
     result.textContent = '绘图已开启'
-    const box = window.frameElement.getBoundingClientRect()
-    window.inkClick = [box.left + (window.frameElement.clientLeft + event.clientX) * box.width / window.frameElement.offsetWidth,
-      box.top + (window.frameElement.clientTop + event.clientY) * box.height / window.frameElement.offsetHeight]
+    window.inkClick = [event.clientX, event.clientY]
     const paths = window.inkPaths = []
     let path
     let down = false
@@ -98,6 +102,9 @@
     })
     canvas.addEventListener('pointerup', e => { path.ups.push(point(e)); down = false })
     canvas.addEventListener('pointercancel', () => { path.canceled = true; down = false })
+  })
+  document.addEventListener('pointermove', event => {
+    if (event.isTrusted) window.nativePointer = [event.clientX, event.clientY]
   })
 </script>
 </html>

@@ -111,9 +111,15 @@ export function topPoint(view: Surface, x: number, y: number) {
   const frame = view.frame
   if (!frame) return { x, y }
   const r = frame.getBoundingClientRect()
-  const sx = r.width / frame.offsetWidth
-  const sy = r.height / frame.offsetHeight
-  return { x: r.left + (frame.clientLeft + x) * sx, y: r.top + (frame.clientTop + y) * sy }
+  const style = getComputedStyle(frame)
+  const left = parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
+  const top = parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)
+  const contentBox = style.boxSizing === 'content-box'
+  const width = parseFloat(style.width) + (contentBox ? left + parseFloat(style.borderRightWidth) + parseFloat(style.paddingRight) : 0)
+  const height = parseFloat(style.height) + (contentBox ? top + parseFloat(style.borderBottomWidth) + parseFloat(style.paddingBottom) : 0)
+  const sx = r.width / (width || frame.offsetWidth)
+  const sy = r.height / (height || frame.offsetHeight)
+  return { x: r.left + (left + x) * sx, y: r.top + (top + y) * sy }
 }
 
 export function hit(view: Surface, x: number, y: number) {

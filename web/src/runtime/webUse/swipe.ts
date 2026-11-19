@@ -1,6 +1,6 @@
 import { samplePath, type Point } from './act'
 import { wait } from './actionReview'
-import { moveCursor } from './cursor'
+import { trackPointer } from './cursor'
 import { allowed, hit, rectOf, settle, styleOf, type Surface } from './dom'
 import { WebUseActionError } from './errors'
 import { scopedScroller, scrollBy, viewportScroller } from './scroll'
@@ -49,22 +49,27 @@ export async function swipe(view: Surface, from: Point, to: Point, signal: Abort
     const active = phase === 'start' || phase === 'move'
     const coords = { clientX: point.x, clientY: point.y }
     const events = { bubbles: true, composed: true, cancelable: phase !== 'cancel' }
-    const pointer = typeof win.PointerEvent !== 'function' ||
-      source.dispatchEvent(new win.PointerEvent('pointer' + ({ start: 'down', move: 'move', end: 'up', cancel: 'cancel' }[phase]), {
+    let pointerAllowed = true
+    const pointer = typeof win.PointerEvent === 'function'
+      ? new win.PointerEvent('pointer' + ({ start: 'down', move: 'move', end: 'up', cancel: 'cancel' }[phase]), {
         ...coords, ...events, pointerId: 2, pointerType: 'touch', isPrimary: true,
         button: phase === 'move' || phase === 'cancel' ? -1 : 0, buttons: active ? 1 : 0, pressure: active ? .5 : 0,
-      }))
-    if (!touchSupported) return pointer
+      }) : undefined
+    if (pointer) {
+      if (phase !== 'cancel') trackPointer(view, pointer)
+      pointerAllowed = source.dispatchEvent(pointer)
+    }
+    if (!touchSupported) return pointerAllowed
     const touch = new win.Touch({ ...coords, target: source, identifier: 2,
       pageX: point.x + win.scrollX, pageY: point.y + win.scrollY })
+    if (!pointer && phase !== 'cancel') trackPointer(view, touch)
     return source.dispatchEvent(new win.TouchEvent('touch' + phase, {
       ...events, changedTouches: [touch], touches: active ? [touch] : [], targetTouches: active ? [touch] : [],
-    })) && pointer
+    })) && pointerAllowed
   }
   const path = samplePath([from, to], 28, 18)
   let point = from
   let defaultAllowed = dispatch('start', from)
-  moveCursor(view, from)
   try {
     for (const next of path.slice(1)) {
       await settle(signal)
@@ -75,7 +80,6 @@ export async function swipe(view: Surface, from: Point, to: Point, signal: Abort
       }
       point = next
       defaultAllowed = dispatch('move', point) && defaultAllowed
-      moveCursor(view, point)
     }
     defaultAllowed = dispatch('end', to) && defaultAllowed
   } catch (error) {

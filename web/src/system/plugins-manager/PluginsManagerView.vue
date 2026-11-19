@@ -13,6 +13,7 @@ import { useToast } from '../../composables/useToast'
 import { isMobile } from '../../composables/useBreakpoint'
 import BasePanel from '../../components/ui/BasePanel.vue'
 import PluginsManagerSidebar from './PluginsManagerSidebar.vue'
+import GitPluginInstall from './GitPluginInstall.vue'
 import { pmState } from './store'
 import { usePluginInstall } from './usePluginInstall'
 import AppPortal from '../../runtime/AppPortal.vue'
@@ -26,6 +27,7 @@ defineProps<{ bare?: boolean }>()
 const plugins = ref<PluginInfo[]>([])
 const available = ref<AvailablePlugin[]>([])
 const online = ref(false)
+const refreshing = ref(false)
 const busy = ref('')
 const confirming = ref<PluginInfo | null>(null)
 
@@ -41,14 +43,19 @@ const failedCount = computed(() => plugins.value.filter((p) => p.state === 'FAIL
 const show = (s: string) => pmState.section === 'all' || pmState.section === s
 
 async function refresh() {
+  refreshing.value = true
   try {
-    const [ps, av] = await Promise.all([api.plugins(), api.availablePlugins()])
+    const av = await api.availablePlugins()
+    const ps = await api.plugins()
     plugins.value = ps
     available.value = av
     online.value = true
   } catch (e) {
+    online.value = false
     console.error(e)
     toast.err('无法连接后端')
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -74,11 +81,11 @@ async function togglePlugin(p: PluginInfo, next: boolean) {
   }
 }
 
-const { install, rebuild } = usePluginInstall(busy, refresh)
+const { install, rebuild, installFromGit, gitInstalling } = usePluginInstall(busy, refresh)
 
 async function uninstall() {
   const p = confirming.value
-  if (!p) return
+  if (!p || busy.value) return
   confirming.value = null
   busy.value = p.name
   try {
@@ -121,36 +128,40 @@ async function uninstall() {
         <button
           type="button"
           class="flex h-9 w-9 items-center justify-center rounded-xl bg-glass text-ink-1 border border-line transition-all duration-micro hover:text-ink-0 active:scale-90 cursor-pointer"
-          aria-label="刷新"
+          aria-label="刷新插件目录"
+          :disabled="refreshing || !!busy"
           @click="refresh"
         >
-          <RefreshCw :size="15" />
+          <RefreshCw :size="15" :class="{ 'animate-spin': refreshing }" />
         </button>
       </header>
 
-      <BaseCard class="flex items-center gap-4 !p-3.5">
-        <span class="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand/15 text-brand">
+      <BaseCard class="flex items-center gap-2 !p-3.5 sm:gap-4">
+        <span class="hidden h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-brand/15 text-brand sm:flex">
           <Blocks :size="19" />
         </span>
-        <div class="flex flex-1 items-center gap-5 text-sm">
+        <div class="flex flex-1 flex-wrap items-center gap-x-2 text-sm sm:gap-x-5">
           <span>总数 <b class="text-ink-0">{{ total }}</b></span>
           <span>活跃 <b class="text-ok">{{ activeCount }}</b></span>
           <span>失败 <b :class="failedCount ? 'text-err' : 'text-ink-0'">{{ failedCount }}</b></span>
         </div>
         <span
-          class="rounded-full px-2.5 py-1 text-[11px] border border-line"
+          class="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] border border-line"
           :class="online ? 'text-ok bg-ok/10' : 'text-warn bg-warn/10'"
         >{{ online ? '已连接内核' : '离线' }}</span>
         <button
           v-if="bare"
           type="button"
-          aria-label="刷新"
+          aria-label="刷新插件目录"
+          :disabled="refreshing || !!busy"
           class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-ink-2 transition-all duration-micro hover:text-ink-0 active:scale-90 cursor-pointer"
           @click="refresh"
         >
-          <RefreshCw :size="14" />
+          <RefreshCw :size="14" :class="{ 'animate-spin': refreshing }" />
         </button>
       </BaseCard>
+
+      <GitPluginInstall v-if="show('available')" :install="installFromGit" :installing="gitInstalling" :disabled="refreshing || !!busy" />
 
       <section v-if="show('running')" class="space-y-2">
         <p class="px-1 text-xs font-medium text-ink-2">运行中 · {{ plugins.length }}</p>
@@ -222,7 +233,7 @@ async function uninstall() {
       <section v-if="show('available')" class="space-y-2">
         <p class="px-1 text-xs font-medium text-ink-2">可安装 · {{ available.length }}</p>
         <BaseCard v-if="!available.length" class="border-dashed !p-6 text-center text-sm text-ink-2">
-          plugins/ 目录下没有待安装的插件——把插件文件夹放进去就会出现
+          把插件文件夹放入 plugins/ 目录后，点击「刷新插件目录」查看。
         </BaseCard>
         <div v-else class="stagger space-y-2">
           <BaseCard v-for="a in available" :key="a.id" class="flex items-center gap-3 !p-4">

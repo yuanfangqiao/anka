@@ -287,9 +287,11 @@ export const api = {
   disablePlugin: (name: string) =>
     request<PluginActionResult>(`/api/plugins/${encodeURIComponent(name)}/disable`, { method: 'POST' }),
   // M6：App 插件
-  availablePlugins: () => request<AvailablePlugin[]>('/api/plugins/available'),
+  availablePlugins: () => request<AvailablePlugin[]>('/api/plugins/available', { cache: 'no-store' }),
   installPlugin: (name: string) =>
     request<InstallResult>(`/api/plugins/${encodeURIComponent(name)}/install`, { method: 'POST' }),
+  installGitPlugin: (url: string) =>
+    request<InstallResult>('/api/plugins/install-git', { method: 'POST', body: JSON.stringify({ url }) }),
   uninstallPlugin: (name: string) =>
     request<PluginActionResult>(`/api/plugins/${encodeURIComponent(name)}/uninstall`, { method: 'POST' }),
   /** 源码型 page 插件：拉取源码后点「加载更新」重跑 build.steps（dist 不入库） */

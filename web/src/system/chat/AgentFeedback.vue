@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { MousePointer2 } from 'lucide-vue-next'
 import { computed } from 'vue'
 import { pauseWebUse, resumeWebUse, webUseActivity, webUseCommand, webUseRunId } from '../../runtime/webUse/client'
 import { agentClick, agentCursor } from '../../runtime/webUse/cursor'
@@ -7,7 +6,8 @@ import { useChat } from './useChat'
 
 const { stopRun } = useChat()
 const labels: Record<string, string> = {
-  open_app: '正在打开应用', tap: '正在点击', fill: '正在输入', scroll: '正在滚动', stroke: '正在绘制',
+  open_app: '正在打开应用', app_action: '正在执行应用命令', tap: '正在点击',
+  fill: '正在输入', scroll: '正在滚动', stroke: '正在绘制',
   double_tap: '正在双击', hover: '正在悬停', press: '正在按键', drag: '正在拖动', swipe: '正在滑动',
 }
 const message = computed(() => {
@@ -19,19 +19,19 @@ const message = computed(() => {
   }
 })
 const showEdge = computed(() => !!webUseRunId.value && webUseActivity.value !== 'paused')
+const pointerCommands = new Set(['tap', 'double_tap', 'hover', 'drag', 'swipe', 'stroke'])
+const pointing = computed(() => webUseActivity.value === 'acting' && pointerCommands.has(webUseCommand.value))
 const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translate3d(${x}px, ${y}px, 0)` })
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="showEdge" class="agent-web-edge" :data-phase="webUseActivity" aria-hidden="true">
-      <div class="agent-web-breath" />
-    </div>
+    <div v-if="showEdge" class="agent-web-edge" :data-phase="webUseActivity" aria-hidden="true" />
     <div v-if="agentClick" :key="agentClick.key" class="agent-web-click"
       :style="position(agentClick)" aria-hidden="true" />
-    <div v-if="showEdge && agentCursor" class="agent-web-cursor" :class="{ gliding: agentCursor.gliding }"
-      :style="position(agentCursor)" aria-hidden="true">
-      <MousePointer2 :size="24" :stroke-width="1.6" />
+    <div v-if="showEdge" class="agent-web-cursor" :class="{ parked: !agentCursor, resting: !pointing }"
+      :style="agentCursor ? position(agentCursor) : undefined" aria-hidden="true">
+      <span class="agent-web-cursor-tip" />
     </div>
     <div v-if="webUseRunId" class="agent-web-status" aria-label="网页操作状态">
       <span class="agent-web-dot" :class="{ paused: webUseActivity === 'paused' }" aria-hidden="true" />
@@ -44,27 +44,76 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
 </template>
 
 <style scoped>
+@property --anka-web-edge-angle {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 12deg;
+}
+
 .agent-web-edge {
-  position: fixed; inset: 1px; border-radius: 16px; pointer-events: none; z-index: 85;
-  opacity: .94; transition: opacity 520ms ease-in-out;
+  position: fixed; inset: 0; border-radius: 14px; pointer-events: none; z-index: 85;
+  --edge-width: 3px;
+  box-shadow: inset 0 0 0 var(--edge-width) #79aefa, inset 0 0 50px #799ffc80;
+  opacity: .96; transition: opacity 420ms ease-in-out;
+  --edge-depth: clamp(38px, 8.5vmin, 112px);
+  --edge-colors: conic-gradient(from var(--anka-web-edge-angle, 12deg),
+    #6ac9f7, #78aefa 18%, #9b8cf4 41%, #9a9ef7 69%, #7eb7fa 86%, #6ac9f7);
 }
-.agent-web-breath {
-  position: absolute; inset: 0; border-radius: inherit;
-  box-shadow: inset 0 0 0 4px #2c6df1, inset 0 0 10px 1px #317dec40;
-  animation: agent-edge 3.8s cubic-bezier(.42, 0, .58, 1) infinite;
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .agent-web-edge {
+    box-shadow: none;
+    animation: agent-edge-flow 10s linear infinite;
+  }
+  .agent-web-edge::before, .agent-web-edge::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    background: var(--edge-colors);
+  }
+  .agent-web-edge::before {
+    opacity: .82; padding: var(--edge-width);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+  .agent-web-edge::after {
+    opacity: .5;
+    -webkit-mask:
+      linear-gradient(#000, #0006 45%, transparent) top / 100% var(--edge-depth) no-repeat,
+      linear-gradient(to top, #000, #0006 45%, transparent) bottom / 100% var(--edge-depth) no-repeat,
+      linear-gradient(to right, #000, #0006 45%, transparent) left / var(--edge-depth) 100% no-repeat,
+      linear-gradient(to left, #000, #0006 45%, transparent) right / var(--edge-depth) 100% no-repeat;
+    mask:
+      linear-gradient(#000, #0006 45%, transparent) top / 100% var(--edge-depth) no-repeat,
+      linear-gradient(to top, #000, #0006 45%, transparent) bottom / 100% var(--edge-depth) no-repeat,
+      linear-gradient(to right, #000, #0006 45%, transparent) left / var(--edge-depth) 100% no-repeat,
+      linear-gradient(to left, #000, #0006 45%, transparent) right / var(--edge-depth) 100% no-repeat;
+  }
 }
-.agent-web-edge[data-phase="observing"] { opacity: .79; }
-.agent-web-edge[data-phase="waiting"] { opacity: .67; }
+.agent-web-edge[data-phase="observing"] { opacity: .72; }
+.agent-web-edge[data-phase="waiting"] { opacity: .54; }
 .agent-web-cursor, .agent-web-click {
   position: fixed; top: 0; left: 0; width: 0; height: 0;
   pointer-events: none; z-index: 2147483646;
 }
 .agent-web-cursor { z-index: 2147483647; }
-.agent-web-cursor.gliding { transition: transform 165ms cubic-bezier(.25, .1, .3, 1); }
-.agent-web-cursor svg {
-  position: absolute; left: -4px; top: -4px; overflow: visible;
-  color: #235ccb; fill: #fff;
+.agent-web-cursor.parked {
+  left: calc(50% - min(132px, 39vw)); top: calc(env(safe-area-inset-top, 0px) + 15px);
+}
+.agent-web-cursor.parked, .agent-web-cursor.resting {
+  opacity: .72;
+}
+.agent-web-cursor-tip {
+  position: absolute; inset: 0 auto auto 0; width: 21px; height: 23px;
   filter: drop-shadow(0 0 3px #39caff) drop-shadow(0 0 8px #1984ff);
+}
+.agent-web-cursor-tip::before, .agent-web-cursor-tip::after {
+  content: ''; position: absolute; inset: 0;
+}
+.agent-web-cursor-tip::before {
+  background: #235ccb; clip-path: polygon(0 0, 100% 54%, 63% 62%, 45% 100%);
+}
+.agent-web-cursor-tip::after {
+  background: #fff; clip-path: polygon(12% 11%, 84% 51%, 58% 56%, 46% 83%);
 }
 .agent-web-click::after {
   content: ''; position: absolute; inset: -12px; width: 24px; height: 24px;
@@ -73,7 +122,7 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
   animation: agent-click 340ms ease-out both;
 }
 .agent-web-status {
-  position: fixed; z-index: 84; top: calc(env(safe-area-inset-top, 0px) + 9px);
+  position: fixed; z-index: 86; top: calc(env(safe-area-inset-top, 0px) + 9px);
   left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
   display: flex; align-items: center; gap: 7px; padding: 4px 7px 4px 11px;
   background: var(--bg-1); color: var(--text-0); border: 1px solid var(--line);
@@ -84,16 +133,13 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
 .agent-web-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button { color: var(--primary); padding: 4px 6px; cursor: pointer; pointer-events: auto; flex: none; }
 .agent-web-end { color: var(--text-1); }
-@keyframes agent-edge {
-  0%, 100% { box-shadow: inset 0 0 0 3px #2456c8, inset 0 0 8px 0 #2456c82e; }
-  43% { box-shadow: inset 0 0 0 6px #7aceff, inset 0 0 27px 3px #449df569; }
-}
+@keyframes agent-edge-flow { to { --anka-web-edge-angle: 372deg; } }
 @keyframes agent-click {
   from { transform: scale(.6); opacity: 1; }
   to { transform: scale(1.9); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .agent-web-breath, .agent-web-click::after { animation: none; }
-  .agent-web-edge, .agent-web-cursor.gliding { transition: none; }
+  .agent-web-edge, .agent-web-click::after { animation: none; }
+  .agent-web-edge { transition: none; }
 }
 </style>

@@ -21,6 +21,7 @@ import logging
 from . import folder_loader
 from .cordis import FiberState, Loader, RootContext
 from .folder_scanner import FolderManifest
+from .plugin_git import GitCheckout, install_git, prepare_git
 from .plugin_service import PluginService, ServiceError
 from .plugin_startup import bootstrap
 from .schemas import (AppInfo, AvailablePlugin, InstallResult,
@@ -110,6 +111,7 @@ class PluginManager:
         for name, meta in metas.items():
             f = fibers.get(name)
             m = manifests.get(name)
+            is_app = name in self._ever_loaded
             infos.append(PluginInfo(
                 name=name,
                 state=f.state.name if f else FiberState.DISPOSED.name,
@@ -117,11 +119,11 @@ class PluginManager:
                 provide=list(meta.provide),
                 is_service=meta.is_service,
                 effects=len(f._disposables) if f else 0,
-                source='app' if m else 'infra',
-                has_ui=bool(m and m.ui_entry),
-                version=m.version if m else '',
-                kind=m.kind if m else 'infra',
-                requires_build=bool(m and m.build),
+                source='app' if is_app else 'infra',
+                has_ui=bool(is_app and m and m.ok and m.ui_entry),
+                version=m.version if is_app and m and m.ok else '',
+                kind='app' if is_app else 'infra',
+                requires_build=bool(is_app and m and m.ok and m.build),
             ))
 
         # page 类不进 cordis（无 fiber），但需要出现在插件管理页：
@@ -146,6 +148,12 @@ class PluginManager:
 
     def install(self, name: str) -> InstallResult:
         return self.service.install(name)
+
+    def prepare_git(self, url: str) -> GitCheckout:
+        return prepare_git(self.service.plugins_dir, url)
+
+    def install_git(self, checkout: GitCheckout) -> InstallResult:
+        return install_git(self.service, checkout, self.loader._plugin_metas)
 
     def uninstall(self, name: str) -> PluginActionResult:
         return self.service.uninstall(name)

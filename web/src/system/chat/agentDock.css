@@ -67,9 +67,8 @@
   z-index: 41; transform: translateX(-50%); width: min(430px, calc(100vw - 24px));
   padding: 10px 12px; border-radius: 13px; font-size: 12px;
 }
-.agent-result p {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
-  overflow: hidden; overflow-wrap: anywhere; margin-bottom: 6px;
+.agent-result-text {
+  max-height: 4.5em; overflow: auto; overscroll-behavior: contain; margin-bottom: 6px;
 }
 .agent-result button { color: var(--primary); font-size: 11px; margin-right: 10px; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {

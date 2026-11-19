@@ -85,7 +85,7 @@ def check_build_step(run: object) -> str | None:
     return None
 
 
-def _parse(plugin_json: Path) -> FolderManifest:
+def _parse(plugin_json: Path, *, check_id: bool) -> FolderManifest:
     root = plugin_json.parent
     try:
         data = json.loads(plugin_json.read_text(encoding='utf-8'))
@@ -171,7 +171,7 @@ def _parse(plugin_json: Path) -> FolderManifest:
     else:
         m.permissions = list(perms)
 
-    if m.id != root.name:
+    if check_id and m.id != root.name:
         m.fail('E_ID_MISMATCH', f'id "{m.id}" 与目录名 "{root.name}" 不一致')
 
     # ─── 入口存在性（容忍 ?v= 缓存参数）───
@@ -264,6 +264,19 @@ def _parse_page_fallback(root: Path) -> FolderManifest | None:
     return None
 
 
+def inspect_folder(root: Path, *, check_id: bool = True) -> FolderManifest | None:
+    """检查一个插件目录，单个损坏的清单不应中断扫描。"""
+    plugin_json = root / 'plugin.json'
+    if not plugin_json.is_file():
+        return _parse_page_fallback(root)
+    try:
+        return _parse(plugin_json, check_id=check_id)
+    except (AttributeError, TypeError, ValueError, OSError) as e:
+        m = FolderManifest(id=root.name, name=root.name, version='?', root=root)
+        m.fail('E_MANIFEST_FIELD', f'plugin.json 字段无效: {e}')
+        return m
+
+
 def scan(plugins_dir: Path) -> dict[str, FolderManifest]:
     """扫描目录，返回 {id: manifest}；坏插件也返回（带 errors/codes）。
     M11：无 plugin.json 的目录按静态页应用降级探测。"""
@@ -272,15 +285,10 @@ def scan(plugins_dir: Path) -> dict[str, FolderManifest]:
         log.warning('plugins dir not found: %s', plugins_dir)
         return found
     for child in sorted(plugins_dir.iterdir()):
-        pj = child / 'plugin.json'
-        if child.is_dir() and pj.is_file():
-            m = _parse(pj)
-            found[m.id] = m
-            if not m.ok:
-                log.error('插件 %s 校验失败: %s', m.id, m.errors)
-        elif child.is_dir():
-            m = _parse_page_fallback(child)
-            if m:
-                found[m.id] = m
-                log.info('发现静态页应用（自动）: %s -> %s', m.id, m.route)
+        m = inspect_folder(child) if child.is_dir() else None
+        if m is None:
+            continue
+        found[child.name] = m
+        if not m.ok:
+            log.error('插件 %s 校验失败: %s', child.name, m.errors)
     return found

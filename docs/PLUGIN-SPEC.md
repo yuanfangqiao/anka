@@ -290,7 +290,12 @@ DISCOVERED → AVAILABLE → INSTALLED ─┬→ DISABLED → INSTALLED
 | `E_BUILD_STEP_INVALID` | steps 语法或命令不在白名单 | 422 | `verify` / 扫描静态校验 |
 | `E_NOT_FOUND` | 插件未发现 | 404 | `install` 未知 id |
 | `E_NOT_INSTALLED` | 插件未安装 | 404 | `uninstall` / `enable` / `disable` |
-| `E_ALREADY_INSTALLED` | 重复安装 | 409 | 幂等安装以外的语义（当前返回成功） |
+| `E_ALREADY_INSTALLED` | Git 安装时插件已安装 | 409 | 仓库清单 ID 已登记安装 |
+| `E_PLUGIN_EXISTS` | 同名插件或源码目录已存在 | 409 | Git 安装的目标名称已占用 |
+| `E_GIT_URL` | Git 仓库地址无效 | 422 | 地址格式错误或不是不含凭据的 HTTPS 地址 |
+| `E_GIT_UNAVAILABLE` | 服务端缺少 Git | 503 | 找不到 `git` 命令 |
+| `E_GIT_CLONE_FAILED` | 下载仓库失败 | 502 | 仓库不可访问、网络错误或下载超时 |
+| `E_GIT_STORAGE` | 插件保存失败 | 500 | 插件目录不可写或移动仓库失败 |
 | `E_RESTART_REQUIRED` | 同名重装需重启 | 409 | 进程内已加载过该模块 |
 | `E_LOAD_FAILED` | import / apply 失败 | 500 | `folder_loader` 或 cordis 抛错 |
 | `E_LEDGER_CORRUPT` | ledger 不可读且无可用快照 | 500 | 启动投影失败 |

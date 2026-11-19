@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { Bot, ImagePlus, Loader2, PanelLeftOpen, Plus, Send, Square, User, X } from 'lucide-vue-next'
 import BaseCard from '../../components/ui/BaseCard.vue'
 import BasePanel from '../../components/ui/BasePanel.vue'
 import ChatSidebar from './ChatSidebar.vue'
 import ThinkingBlock from './ThinkingBlock.vue'
 import ToolGroup from './ToolGroup.vue'
-import { useChat, type Block, type ChatMsg } from './useChat'
+import { useChat, type ChatMsg } from './useChat'
 import { isMobile } from '../../composables/useBreakpoint'
 import { downscaleImage } from '../../services/screenCapture'
 import type { ToolCard } from '../../services/api'
@@ -14,6 +14,7 @@ import WebUseMode from './WebUseMode.vue'
 import { webUseEnabled } from '../../runtime/webUse/client'
 import TrajectoryView from './trajectory/TrajectoryView.vue'
 
+const ChatMarkdown = defineAsyncComponent(() => import('./ChatMarkdown.vue'))
 const {
   draft, sending, tick, models, currentModel, displayMessages, activeSessionId,
   loadModels, selectModel, refreshSessions, restoreRuns, send, stop,
@@ -101,10 +102,6 @@ async function onFilePick(e: Event) {
   for (const file of files) {
     if (file.type.startsWith('image/')) await addImageFile(file)
   }
-}
-
-function textOf(b: Block): string {
-  return b.kind === 'text' ? b.text : ''
 }
 
 /** 截屏修改消息解析：元信息（插件/选区）与指令分层显示（M17.5）。
@@ -265,7 +262,7 @@ function segmentsOf(m: ChatMsg): Seg[] {
             <User v-if="m.role === 'user'" :size="15" />
             <Bot v-else :size="15" />
           </span>
-          <div class="max-w-[78%] space-y-2">
+          <div class="min-w-0 max-w-[78%] space-y-2">
             <div v-if="m.images?.length" class="flex flex-wrap gap-1.5">
               <img
                 v-for="(img, gi) in m.images"
@@ -295,16 +292,16 @@ function segmentsOf(m: ChatMsg): Seg[] {
                 </div>
               </template>
               <div
-                v-else-if="seg.kind === 'text' && seg.text"
-                class="rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap"
-                :class="
-                  m.role === 'user'
-                    ? 'rounded-tr-md bg-gradient-to-r from-brand to-brand-cyan text-white'
-                    : 'rounded-tl-md glass-panel text-ink-0'
-                "
+                v-else-if="seg.kind === 'text' && seg.text && m.role === 'user'"
+                class="rounded-2xl rounded-tr-md bg-gradient-to-r from-brand to-brand-cyan px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white"
               >
                 {{ seg.text }}
               </div>
+              <ChatMarkdown
+                v-else-if="seg.kind === 'text' && seg.text"
+                :source="seg.text"
+                class="rounded-2xl rounded-tl-md glass-panel px-3.5 py-2.5 text-sm leading-relaxed text-ink-0"
+              />
               <ThinkingBlock
                 v-else-if="seg.kind === 'think'"
                 :text="seg.text"

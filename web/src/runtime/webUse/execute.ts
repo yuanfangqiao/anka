@@ -1,7 +1,6 @@
 import { nextTick } from 'vue'
-import { apps, open, surface, allowed, rectOf, hit, requireForeground, settle, topPoint, type Surface } from './dom'
+import { apps, open, surface, allowed, rectOf, hit, requireForeground, settle, type Surface } from './dom'
 import { click, fill, stroke } from './act'
-import { approachCursor, moveCursor } from './cursor'
 import { sampleStroke, strokeStart, type StrokePath } from './strokePath'
 import { drag, hover, press } from './gestures'
 import { scan, visibleText } from './observe'
@@ -248,28 +247,19 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
       }
       let movement
       if (clicking) {
-        await approachCursor(topPoint(view, point.x, point.y), signal, () => {
-          requireForeground(signal)
-          current(surface(), o.id)
-          if (id && getTarget(view, o, id) !== el) throw new WebUseActionError('stale_observation', '点击前目标已变化')
-          if (!id && o.picture) checkPicture(view, o.picture)
-          clear()
-          click(view, el, point.x, point.y, command === 'double_tap' ? 2 : 1)
-        })
+        clear()
+        click(view, el, point.x, point.y, command === 'double_tap' ? 2 : 1)
       } else if (command === 'hover') {
         hover(view, el, point)
       } else if (command === 'press' && typeof args.key === 'string') {
         press(view, el, args.key)
-        moveCursor(view, point)
-      }
-      else if (destination) {
+      } else if (destination) {
         await drag(view, el, destination.element, point, destination.point, signal, checkSurface)
       } else if (command === 'swipe') {
         const [from, to] = id ? swipeEndpoints(view, el, String(args.direction)) : [point, coordinate(args.to)]
         movement = await swipe(view, from, to, signal, checkSurface)
       } else if (value !== undefined) {
         fill(view, el, value, append)
-        moveCursor(view, point)
       } else throw Error('不支持的网页动作')
       const { feedback: result, evidence } = await review.finish(signal, expect, expectedValue)
       if (!expect && movement && (movement.dx || movement.dy) && result.status !== 'rejected') result.status = 'confirmed'

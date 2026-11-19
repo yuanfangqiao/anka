@@ -64,7 +64,7 @@ httpx>=0.27        # OpenAI 兼容 LLM 流式调用
 vue ^3.4                 vue-router ^4.3
 typescript ^5.5          vite ^5.4              @vitejs/plugin-vue ^5.1
 tailwindcss 3.4.17       postcss ^8.5           autoprefixer ^10.4.20
-tailwindcss-animate ^1.0.7
+tailwindcss-animate ^1.0.7  markdown-it ^14
 vite-plugin-pwa ^0.20    lucide-vue-next        @vueuse/core ^11
 ```
 
@@ -139,7 +139,8 @@ anka/
 
 ## 应用插件的装与卸
 
-- **发现**：把符合契约的文件夹（`plugin.json` + `server/` + `web/`）放进 `plugins/` 目录，插件管理页「可安装」区就会出现
+- **发现**：把插件文件夹放进 `plugins/` 后，点击「控制台 → 插件管理」的刷新按钮，服务端重新扫描，「可安装」区即时更新。
+- **从 Git 安装**：在插件管理的「从 Git 安装」中粘贴可访问的 HTTPS 仓库地址并点击「下载并安装」。服务端需要 `git`，会下载仓库默认分支，校验插件并应用现有安装流程。
 - **安装**：插件管理页点「安装」即时生效，dock 出现图标；**同名插件卸载后再装需重启后端**（拍板语义）
 - **卸载**：插件卡片上的垃圾桶按钮 → 确认弹窗（含级联提示）→ dock 图标立即消失，刷新页面彻底干净
 - **空系统**：卸光应用插件后，主页变为 EmptyHome 空态，只剩系统插件（对话/插件管理/设置）

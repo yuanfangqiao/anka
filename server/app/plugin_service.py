@@ -72,11 +72,11 @@ class PluginService:
         """可安装 = 扫描发现但未安装（失败的安装也会回到这里）"""
         installed = set(self.installed_ids())
         result = []
-        for m in self.discover().values():
-            if m.id in installed:
+        for name, m in self.discover(refresh=True).items():
+            if name in installed:
                 continue
             result.append(AvailablePlugin(
-                id=m.id, name=m.name, version=m.version, icon=m.icon,
+                id=name, name=m.name, version=m.version, icon=m.icon,
                 description=m.description, errors=m.errors,
                 kind=m.kind, codes=m.codes,
                 requires_build=bool(m.build)))
@@ -85,7 +85,7 @@ class PluginService:
     # ─── 安装 / 卸载 ──────────────────────────────────
 
     def install(self, name: str) -> InstallResult:
-        manifest = self.discover().get(name)
+        manifest = self.discover(refresh=True).get(name)
         if manifest is None:
             raise ServiceError(f'plugins/ 目录下未发现插件 "{name}"',
                                code='E_NOT_FOUND', plugin=name)

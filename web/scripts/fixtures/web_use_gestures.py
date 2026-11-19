@@ -13,8 +13,8 @@ def run_curves(results, messages):
                   for part in message['content'] if part['type'] == 'image_url']
         assert len(images) == (1 if n == 6 else 2), '该轮模型上下文缺少画布观察图'
 
-    def call(name, **args):
-        return {'type': 'tool_call', 'tool': 'web_' + name, 'args': args}
+    def call(tool, **args):
+        return {'type': 'tool_call', 'tool': 'web_' + tool, 'args': args}
 
     def tap(name, **args):
         target = next(item['id'] for item in last['elements'] if item['name'] == name)
@@ -64,9 +64,34 @@ def run_curves(results, messages):
         assert messages[-1]['content'][-1]['type'] == 'image_url'
         target = next(item['id'] for item in last['elements'] if item['name'] == '记录点击')
         yield call('tap', target=target, observationId=last['observationId'], expect='点击已记录')
-    else:
+    elif n == 12:
         assert last['feedback']['status'] == 'confirmed'
+        yield call('observe')
+    elif n == 13:
+        assert any(action['name'] == 'show-report' for action in last['actions'])
+        yield call('app_action', observationId=last['observationId'], name='show-report', json='{}')
+    elif n == 14:
+        assert last['result']['opened']
+        yield call('observe')
+    elif n == 15:
+        assert last['route'].endswith('/report')
+        yield call('open_app', appId='web-use-demo')
+    elif n == 16:
+        assert last['ready'] and last['appId'] == 'web-use-demo'
+        yield call('observe')
+    elif n == 17:
+        assert last['appId'] == 'web-use-demo'
+        yield call('open_app', appId='web-use-gestures')
+    else:
+        assert last['ready'] and last['appId'] == 'web-use-gestures'
         yield {'type': 'text', 'content': '连续笔画验收通过'}
+        yield {'type': 'text', 'content': (
+            '\n\n## 集成测试报告\n\n'
+            '| 项目 | 结果 |\n| --- | --- |\n| **版本号** | `1.6.0-rc.1054` |\n\n'
+            '- [查看报告](https://example.com/report)\n\n'
+            '```text\n286 / 286 通过\n```\n\n'
+            '<b id="markdown-raw">原样文本</b>'
+        )}
 
 
 def run_gestures(results):

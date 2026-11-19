@@ -332,6 +332,8 @@ main.ts → 静态注册系统插件（同一 uiCtx，dogfooding）
 ### 8.7 git 插件目录与设置项约定（M8）
 
 - **git 插件**：第三方插件是独立 git 仓库，clone 进 `plugins/<name>/`，内含 `server/`（python）+ `web/`（vue/ts 源码）；启动时按 ledger 投影的已安装集合自动加载（生产管线见 §8.8）
+- **目录刷新**：插件管理页调用 `GET /api/plugins/available`。服务端每次重新扫描 `ANKA_PLUGINS_DIR`，更新发现缓存并返回可安装清单。PWA 的插件管理清单请求直连服务端。
+- **Git 安装（M10）**：`POST /api/plugins/install-git` 接收 `{ "url": "https://…" }`。服务端浅克隆默认分支，在临时目录校验插件，再持内核锁按清单 ID 移入插件目录并调用原有安装流程。已安装或同名目录会返回冲突。安装成功后广播 `plugins-changed`，宿主同步应用清单。
 - **设置项归处**：全局设置集中在 dock「设置」应用；插件设置推荐以声明式 schema 注册进设置应用的插件分区（iOS 风格，后续实现），当前阶段放插件自己页面内
 - **iframe 插件约定（M10.8 拍板）**：内嵌第三方站点的 iframe 一律加 `sandbox="allow-scripts allow-same-origin allow-forms"`——不给 `allow-popups`（外链新开页被拦截，不脱离 PWA）、不给 `allow-top-navigation`（顶层不可被导航走）。跨域 iframe 是黑盒，无法把外链改道进 iframe（对方 `target` 不可改 + 外站 XFO 双重锁），故「外链在应用内浏览」仅后端代理可解（暂不做）；站内自导航不受影响。工具条提供「新窗口打开」作为外链出口
 
@@ -523,6 +525,13 @@ BLE接入按用户最新要求不扫码：页面已有User/Share身份，显式�
 - 后台根窗口按 lastUsed/key 排序，按整组检查关闭保护后回收；可见窗口、继续运行策略、加载中的实例、新子应用的父级和检查期间重新使用的窗口跳过。全部受保护则拒绝新增，预执行满额直接跳过。
 - 回收使用现有界面销毁与清理路径；保留插件安装/原生模块注册和逻辑导航位置，不承诺未持久化内存或后端任务的资源上限。
 
+### 8.18 架构导览应用插件（2026-11-18）
+
+- `plugins/anka-architecture-design/` 以应用插件形态注册 `/architecture`（id `anka-architecture-design`），以六步 2.5D SVG 场景介绍请求入口、内核调度、模型工具、应用运行时和持久闭环；`server/main.py` 仅提供空 `snapshot()`，满足 app 类插件的后端入口契约。
+- `web/scene.ts` 声明步骤、节点、连线、数据包与镜头；`web/geometry.ts` 负责 2:1 投影和二次曲线；`web/useScenePlayer.ts` 管理步骤、播放、镜头补间、键盘、页面可见性与减少动态效果偏好。
+- `web/ArchitectureStage.vue` 分离地面、连线、数据包和节点图层，`web/SceneNode.vue` / `web/SceneIcon.vue` 负责节点图形，`web/ArchitectureView.vue` 提供桌面三栏与手机纵向导览；图标经 `uiCtx.icons` 注入，不直接依赖 npm 包。
+- 不引入 Three.js 或 WebGL；仅在播放或镜头变化时请求动画帧，页面隐藏时停止。介绍与交互决策见 [`design/ui/architecture-showcase.md`](design/ui/architecture-showcase.md)。
+
 ## 项目存储目录（现有功能已实施，2026-10-31）
 
 - 完整目录树、内容归属与开发契约统一见 [docs/STORAGE.md](docs/STORAGE.md)，后续开发均按此规范存储，只创建已启用功能需要的目录。[原设计稿](design/architecture/local-storage.md) 保留为决策记录；存储规范变更统一更新 docs/STORAGE.md。
@@ -561,7 +570,9 @@ Web Use 的单轮状态限制每次模型决策最多一个页面动作。动作
 两者和原对话应用共用 `useChat` 会话、草稿及 SSE 订阅。应用工作区维持原 DOM，圆的操作区与程序坞等高。
 网页操作反馈来自真实 WebSocket 命令和任务状态。前端接管时中断动作并清理观察，服务端租约阻止派发，
 继续时以重新观察为前提恢复执行。语音经 `speech-input` 插件和 `/api/model-service/transcribe` 使用已有的语音识别模型绑定。
-操作指针和呼吸边缘由宿主挂载到顶层，应用截图只读取插件区域或画布。指针使用与命中检测相同的 iframe 坐标变换，
-跨同一次任务的观察和思考保留上一次落点。点击前的短滑动仅影响反馈层，执行时重新检查命中。
-深蓝到浅蓝、3px 到 6px 及内侧光晕由同一个循环驱动，任务阶段仅过渡外层强度。
-接管、结束、断开和应用切换清理旧指针。
+操作指针和渐变边框由宿主挂载到顶层，应用截图只读取插件区域或画布。指针使用与命中检测相同的 iframe 坐标变换，
+任务开始时指针停在状态栏旁，跨同一次任务的观察、应用命令和页面切换保留上一次落点。
+点击按浏览器事件的坐标重新命中。光圈和指针尖端同步映射到宿主坐标，保留 iframe 的小数位置、缩放和内边距。
+边框和四边向内衰减的柔光共享同一个旋转渐变。任务阶段仅过渡外层亮度，减少动态效果时固定渐变角度。
+接管、结束和断开清理指针。
+主对话、程序坞对话和结果预览使用共享 Markdown 渲染组件。文本随对话流更新，AI 回复中的原始 HTML 按文本显示。

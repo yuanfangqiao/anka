@@ -1,13 +1,13 @@
-"""插件管理接口：GET /api/plugins、POST /api/plugins/{name}/enable|disable"""
+"""插件目录发现与安装、构建、卸载和启停接口。"""
 
 import asyncio
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 from .. import deps
 from ..plugin_service import ServiceError
-from ..schemas import (AvailablePlugin, InstallResult, PluginActionResult,
+from ..schemas import (AvailablePlugin, GitInstallRequest, InstallResult, PluginActionResult,
                        PluginInfo)
 from ..shell_events import broadcast_shell_event
 
@@ -19,11 +19,16 @@ _CODE_STATUS = {
     'E_NOT_FOUND': 404,
     'E_NOT_INSTALLED': 404,
     'E_ALREADY_INSTALLED': 409,
+    'E_PLUGIN_EXISTS': 409,
     'E_RESTART_REQUIRED': 409,
     'E_LOAD_FAILED': 500,
     'E_LEDGER_CORRUPT': 500,
     'E_BUILD_FAILED': 500,
     'E_NO_BUILD': 400,
+    'E_GIT_URL': 422,
+    'E_GIT_UNAVAILABLE': 503,
+    'E_GIT_CLONE_FAILED': 502,
+    'E_GIT_STORAGE': 500,
 }
 _DEFAULT_STATUS = 422
 
@@ -44,9 +49,27 @@ async def list_plugins() -> list[PluginInfo]:
 
 
 @router.get('/available', response_model=list[AvailablePlugin])
-async def list_available() -> list[AvailablePlugin]:
-    """可安装：扫描 plugins/ 目录发现但未安装"""
-    return await asyncio.to_thread(deps.manager.available)
+async def list_available(response: Response) -> list[AvailablePlugin]:
+    """重新扫描插件目录，返回尚未安装的插件。"""
+    response.headers['Cache-Control'] = 'no-store'
+    return await asyncio.to_thread(_locked, deps.manager.available)
+
+
+@router.post('/install-git', response_model=InstallResult)
+async def install_git_plugin(request: GitInstallRequest) -> InstallResult:
+    try:
+        checkout = await asyncio.to_thread(deps.manager.prepare_git, request.url)
+        async with deps.kernel_lock:
+            result = await asyncio.to_thread(_locked, deps.manager.install_git, checkout)
+    except ServiceError as e:
+        raise HTTPException(
+            status_code=_CODE_STATUS.get(e.code, _DEFAULT_STATUS),
+            detail={'error': 'git_install_failed', 'code': e.code,
+                    'message': str(e), 'plugin': e.plugin}) from e
+    if result.ok:
+        await broadcast_shell_event(
+            {'type': 'plugins-changed', 'action': 'install', 'name': result.name})
+    return result
 
 
 @router.post('/{name}/install', response_model=InstallResult)

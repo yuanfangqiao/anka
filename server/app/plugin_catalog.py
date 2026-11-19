@@ -16,6 +16,8 @@ def apps(self) -> list[AppInfo]:
         if not m:
             log.warning('ledger 中已安装但目录缺失: %s', app_id)
             continue
+        if not m.ok:
+            continue
         if m.page:
             # page 类：静态页 iframe 加载；源码型插件构建后靠产物 mtime 换 URL，
             # 让前端重挂 iframe 时拿到新构建（浏览器不会复用旧 index.html）

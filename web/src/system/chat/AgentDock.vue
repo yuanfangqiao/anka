@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight } from 'lucide-vue-next'
 import DockBar from '../../components/DockBar.vue'
 import { useAppNavigation } from '../../services/navigation'
@@ -11,6 +11,7 @@ import { useChat } from './useChat'
 import { pauseWebUse, webUseActivity, webUseRunId } from '../../runtime/webUse/client'
 
 const props = defineProps<{ desktop: boolean }>()
+const ChatMarkdown = defineAsyncComponent(() => import('./ChatMarkdown.vue'))
 type Mode = 'closed' | 'quick' | 'chat'
 type Direction = 'left' | 'up' | 'right' | 'down'
 const mode = ref<Mode>('closed')
@@ -165,7 +166,7 @@ onBeforeUnmount(() => {
       <div class="dialog-body"><ChatView ref="chat" embedded @web-send="close(false, false)" /></div>
     </section>
     <div v-if="mode !== 'chat' && (resultVisible || (mode === 'quick' && quickReply))" class="agent-result">
-      <p role="status">{{ resultVisible ? lastWebUseResult?.text : quickReply }}</p>
+      <ChatMarkdown role="status" class="agent-result-text" :source="(resultVisible ? lastWebUseResult?.text : quickReply) ?? ''" />
       <button type="button" @click="open('chat')">打开对话</button>
       <button v-if="resultVisible" type="button" @click="resultVisible = false">收起</button>
     </div>

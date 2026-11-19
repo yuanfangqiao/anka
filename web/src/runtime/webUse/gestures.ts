@@ -1,5 +1,5 @@
 import { pointerEvent, samplePath, type Point } from './act'
-import { moveCursor } from './cursor'
+import { trackPointer } from './cursor'
 import { allowed, hit, settle, type Surface } from './dom'
 import { WebUseActionError } from './errors'
 import { modalAllows } from './semantics'
@@ -13,12 +13,13 @@ export function hover(view: Surface, target: Element, p: Point) {
   const win = view.doc.defaultView!
   const event = eventAt(view, p)
   for (const type of ['pointerover', 'pointerenter', 'pointermove']) {
-    target.dispatchEvent(pointerEvent(win, type, { ...event, bubbles: type !== 'pointerenter' }))
+    const pointer = pointerEvent(win, type, { ...event, bubbles: type !== 'pointerenter' })
+    if (type === 'pointermove') trackPointer(view, pointer)
+    target.dispatchEvent(pointer)
   }
   for (const type of ['mouseover', 'mouseenter', 'mousemove']) {
     target.dispatchEvent(new win.MouseEvent(type, { ...event, bubbles: type !== 'mouseenter' }))
   }
-  moveCursor(view, p)
 }
 
 export function press(view: Surface, target: Element, chord: string) {
@@ -43,12 +44,14 @@ export async function drag(view: Surface, source: Element, destination: Element,
     typeof win.DataTransfer === 'function' && typeof win.DragEvent === 'function'
   if (htmlDrag) {
     const transfer = new win.DataTransfer()
-    const dispatch = (el: Element, type: string, p: Point) =>
-      el.dispatchEvent(new win.DragEvent(type, { ...eventAt(view, p), dataTransfer: transfer }))
+    const dispatch = (el: Element, type: string, p: Point) => {
+      const event = new win.DragEvent(type, { ...eventAt(view, p), dataTransfer: transfer })
+      if (type === 'dragstart' || type === 'dragenter') trackPointer(view, event)
+      return el.dispatchEvent(event)
+    }
     if (!dispatch(nativeSource, 'dragstart', from)) {
       throw new WebUseActionError('drop_refused', '应用取消了拖动')
     }
-    moveCursor(view, from)
     try {
       await settle(signal)
       check()
@@ -57,7 +60,6 @@ export async function drag(view: Surface, source: Element, destination: Element,
         throw new WebUseActionError('target_obstructed', '拖放目标已变化或被遮挡')
       }
       dispatch(receiver, 'dragenter', to)
-      moveCursor(view, to)
       if (dispatch(receiver, 'dragover', to)) {
         throw new WebUseActionError('drop_refused', '目标区域未接受放置，请重新选择目标')
       }
@@ -71,9 +73,10 @@ export async function drag(view: Surface, source: Element, destination: Element,
   const path = samplePath([from, to], 12, 128)
   let current = source
   let point = from
-  source.dispatchEvent(pointerEvent(win, 'pointerdown', eventAt(view, from, 1)))
+  const down = pointerEvent(win, 'pointerdown', eventAt(view, from, 1))
+  trackPointer(view, down)
+  source.dispatchEvent(down)
   source.dispatchEvent(new win.MouseEvent('mousedown', eventAt(view, from, 1)))
-  moveCursor(view, from)
   try {
     for (const p of path.slice(1)) {
       await settle(signal)
@@ -87,9 +90,10 @@ export async function drag(view: Surface, source: Element, destination: Element,
         target.dispatchEvent(pointerEvent(win, 'pointerover', eventAt(view, point, 1)))
       }
       current = target
-      current.dispatchEvent(pointerEvent(win, 'pointermove', eventAt(view, point, 1)))
+      const move = pointerEvent(win, 'pointermove', eventAt(view, point, 1))
+      trackPointer(view, move)
+      current.dispatchEvent(move)
       current.dispatchEvent(new win.MouseEvent('mousemove', eventAt(view, point, 1)))
-      moveCursor(view, point)
     }
     if (!destination.contains(current)) throw new WebUseActionError('target_obstructed', '未到达指定拖放目标')
     current.dispatchEvent(pointerEvent(win, 'pointerup', eventAt(view, point)))
