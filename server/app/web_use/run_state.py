@@ -52,7 +52,7 @@ class WebRun:
     def begin_turn(self):
         self.mutation_used = False
 
-    def execute(self, tools, name, args):
+    def execute(self, tools, name, args, *, call_id=None):
         start = time.monotonic()
         if not isinstance(args, dict):
             result = blocked('invalid_arguments', '工具参数必须是 JSON 对象')
@@ -67,7 +67,7 @@ class WebRun:
                              '这次绘制应在现有界面分组完成。先按要求新建或定位画板，观察画布，再用 web_stroke。')
         else:
             self.mutation_used |= name not in READ_ONLY
-            result = tools.execute(name, args)
+            result = tools.execute(name, args, call_id=call_id)
         data = payload(result)
         if name == 'web_observe' and not self.allow_batch_drawing and isinstance(data.get('actions'), list):
             actions = [action for action in data['actions']
@@ -98,6 +98,8 @@ class WebRun:
             if data['code'] in ('resume_required', 'action_timeout', 'partial_action'):
                 self.last_feedback = 'unconfirmed'
         display, trace = self.record(name, args, data, isinstance(result, Observation), start)
+        if call_id:
+            self.steps[-1]['callId'] = call_id
         return result, display, trace
 
     def record(self, name, args, data, has_image, start):
@@ -118,6 +120,9 @@ class WebRun:
                            ('action', args.get('name') if name == 'web_app_action' else None), ('code', code)):
             if isinstance(value, str) and SAFE_ID.fullmatch(value):
                 trace[key] = value
+        pointer_source = data.get('pointerSource')
+        if pointer_source in ('click', 'command_entry', 'navigation', 'app_entry', 'none'):
+            trace['pointer_source'] = pointer_source
         if name == 'web_observe' or has_image or data.get('imageErrorCode'):
             source = picture.get('source')
             trace['source'] = source if source in ('canvas', 'dom') else 'structure'

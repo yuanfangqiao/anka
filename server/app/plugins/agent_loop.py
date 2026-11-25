@@ -176,10 +176,14 @@ class AgentLoop(Service):
                 if allowed_tools is not None and name not in allowed_tools:
                     result = display = 'error: 工具不在本轮授权范围内'
                 elif web_run and name in WEB_TOOLS:
-                    result, display, trace = web_run.execute(self.ctx.tools, name, args)
+                    result, display, trace = web_run.execute(self.ctx.tools, name, args, call_id=tc['id'])
                 else:
-                    result = self.ctx.tools.execute(name, args)
+                    result = self.ctx.tools.execute(name, args, call_id=tc['id'])
                     display = str(result)
+                self.ctx.events.emit('agent/tool-result', {
+                    'call_id': tc['id'], 'tool_name': name, 'args': args,
+                    'pointer_source': trace.get('pointer_source') if trace else None,
+                }, result)
                 if isinstance(result, Observation):
                     images = []
                     if result.before_image:

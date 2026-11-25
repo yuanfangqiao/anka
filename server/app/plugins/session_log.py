@@ -3,7 +3,7 @@
 
 append-only 会话事件日志（DSH 式「模型可见即已记录」）：
 - 挂 llm/stream（waterfall）记录每次发给模型的完整 messages（权威快照）与流式响应
-- 挂 tools/post-execute（emit）记录工具调用与结果
+- 挂 agent/tool-result 记录模型调用的派发与拦截回执，直接调用沿用 tools/post-execute
 - 网页操作（transient）写 trace/request、trace/response、trace/tool_result：
   保留每次真实调用与截图上下文，但不进入 derive_messages 的聊天历史；
   trace/request 只写 base+appended 增量，轨迹原文接口负责还原完整请求
@@ -24,7 +24,8 @@ import threading
 import time
 import uuid
 
-from app import attachments, settings, trajectory_format as fmt
+from app import attachments, settings
+from app.session_stream import record_stream
 
 log = logging.getLogger('agentos.session_log')
 
@@ -34,8 +35,6 @@ inject = []
 _SESSIONS_DIR = settings.SESSIONS_DIR
 _tls = threading.local()
 
-
-# ─── 会话上下文（线程本地）─────────────────────────────
 
 def _current_session() -> str | None:
     return getattr(_tls, 'session_id', None)
@@ -66,95 +65,17 @@ def _append(session_id: str, event: dict) -> None:
         f.write(line + '\n')
 
 
-# ─── 事件挂钩 ────────────────────────────────────────
-
 def _record_stream(options, next_fn):
-    """llm/stream waterfall：记请求（权威 messages 快照）+ 流式响应。
-
-    transient（网页操作）会话仍写 `trace/request` / `trace/response`：这些事件
-    不参与模型历史投影（`_derive` 只读 request/response），但轨迹需要原样的
-    每次请求/响应与截图证据。
-    """
-    transient = getattr(_tls, 'transient', False)
-    prefix = 'trace/' if transient else ''
-    messages = options.get('messages', [])
-    model = options.get('model', '?')
-    source = 'web' if transient else 'chat'
-    logged = attachments.capture_messages(messages, source=source)
-
     session = _current_session()
     if session is None:
         session = new_session_id()
         _tls.session_id = session
-        _append(session, {'event': 'session/start', 'model': model})
-
-    if transient:
-        # 只存增量：trace 请求按「上一条真实历史 + 本次追加」记录，避免每一步
-        # 重复整段历史与截图；轨迹投影 / 原文接口负责还原完整请求。
-        previous = getattr(_tls, 'trace_messages', [])
-        real = fmt.strip_context(logged)
-        if real[:len(previous)] == previous:
-            request_event = {'event': f'{prefix}request', 'model': model,
-                             'base': len(previous),
-                             'appended': logged[len(previous):]}
-        else:
-            request_event = {'event': f'{prefix}request', 'model': model,
-                             'messages': logged}
-        _tls.trace_messages = real
-    else:
-        request_event = {'event': f'{prefix}request', 'model': model,
-                         'messages': logged}
-    _append(session, request_event)
-
-    acc = {'text': '', 'tool_calls': [], 'reasoning': ''}
-    clock = {'reasoning': None, 'text': None, 'last': None, 'first': None,
-             'started': time.time()}
-
-    def _tap(source):
-        for chunk in source:
-            ctype = chunk.get('type')
-            if clock['first'] is None:
-                clock['first'] = time.time()
-            if ctype == 'text':
-                if clock['text'] is None:
-                    clock['text'] = time.time()
-                acc['text'] += chunk.get('content', '')
-            elif ctype == 'reasoning':
-                # 思考链：仅记录展示，不回灌模型上下文
-                now = time.time()
-                if clock['reasoning'] is None:
-                    clock['reasoning'] = now
-                clock['last'] = now
-                acc['reasoning'] += chunk.get('content', '')
-            elif ctype == 'tool_call':
-                acc['tool_calls'].append({
-                    'tool': chunk.get('tool'),
-                    'args': chunk.get('args'),
-                    'id': chunk.get('id'),
-                })
-            yield chunk
-
-    yield from _tap(next_fn())
-
-    response = {
-        'event': f'{prefix}response',
-        'text': acc['text'],
-        'tool_calls': acc['tool_calls'],
-    }
-    if clock['first'] is not None:
-        response['ttft_ms'] = int((clock['first'] - clock['started']) * 1000)
-    if acc['reasoning']:
-        response['reasoning'] = acc['reasoning']
-        # 思考耗时：首段思考 → 首段正文（纯思考无正文时取末段思考）
-        if clock['reasoning'] is not None:
-            end = clock['text'] if clock['text'] is not None else clock['last']
-            if end is not None:
-                response['reasoning_ms'] = int((end - clock['reasoning']) * 1000)
-    _append(session, response)
+        _append(session, {'event': 'session/start', 'model': options.get('model', '?')})
+    yield from record_stream(options, next_fn, session, _tls, _append)
 
 
 def _record_tool(exec_ctx, result):
-    """tools/post-execute（emit）：记工具调用与结果（网页操作写 trace/tool_result）。"""
+    """记录一次完整工具回执，网页操作写 trace/tool_result。"""
     session = _current_session()
     if session is None:
         return
@@ -164,6 +85,7 @@ def _record_tool(exec_ctx, result):
         'tool': exec_ctx.get('tool_name'),
         'args': exec_ctx.get('args'),
         'result': str(result),
+        **{k: exec_ctx[k] for k in ('call_id', 'pointer_source') if exec_ctx.get(k)},
     })
 
 
@@ -372,4 +294,7 @@ def delete_session(session_id: str) -> bool:
 
 def apply(ctx, config):
     ctx.events.on('llm/stream', _record_stream)
-    ctx.events.on('tools/post-execute', _record_tool)
+    # AgentLoop also reports calls stopped before tool dispatch.
+    ctx.events.on('agent/tool-result', _record_tool)
+    ctx.events.on('tools/post-execute', lambda call, result:
+                  None if call.get('call_id') else _record_tool(call, result))

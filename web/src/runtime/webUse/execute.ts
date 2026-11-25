@@ -1,24 +1,25 @@
 import { nextTick } from 'vue'
-import { apps, open, surface, allowed, rectOf, hit, requireForeground, settle, type Surface } from './dom'
+import { apps, surface, allowed, rectOf, hit, requireForeground, settle, type Surface } from './dom'
 import { click, fill, stroke } from './act'
 import { sampleStroke, strokeStart, type StrokePath } from './strokePath'
 import { drag, hover, press } from './gestures'
 import { scan, visibleText } from './observe'
 import { canvasPictureRect, capture, pictureMetadata, sampleCanvas, type Picture, type Region, type UploadImage } from './capture'
-import { executeWebUseAction, webUseActions } from '../channels'
+import { webUseActions } from '../channels'
 import { WebUseActionError } from './errors'
 import { clean, controlContext, controlName, controlValue, modalAllows, resolveTarget, type Identity } from './semantics'
 import { sameRect, sameSurface, track } from './observationState'
 import { startActionReview } from './actionReview'
 import { actionPicture, pixelChanges, uploadReview } from './visualReview'
-import { checkPicture, picturePoint, resolvePoint, waitStable } from './targets'
+import { aimClick, checkPicture, picturePoint, resolvePoint, waitStable } from './targets'
 import { scroll } from './scroll'
 import { swipe, swipeEndpoints } from './swipe'
+import { openWithGuide, runAppAction } from './entryFeedback'
 
 type Args = Record<string, unknown>
 type Observation = {
   id: string; view: Surface; elements: Map<string, Element>; expires: number; identities: Map<string, Identity>
-  actions: Set<string>; picture?: Omit<Picture, 'blob'>; invalid: () => boolean; dispose: () => void
+  actions: Set<string>; picture?: Omit<Picture, 'blob'>; invalid: (layoutSensitive?: boolean) => boolean; dispose: () => void
 }
 
 export function makeExecutor(onSurface?: (view: Surface) => void) {
@@ -29,9 +30,9 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
     observation?.dispose()
     observation = undefined
   }
-  function current(view: Surface, id?: unknown) {
+  function current(view: Surface, id?: unknown, layoutSensitive = true) {
     const o = observation
-    if (!o || (id !== undefined && id !== o.id) || o.invalid() || o.expires < performance.now() ||
+    if (!o || (id !== undefined && id !== o.id) || o.invalid(layoutSensitive) || o.expires < performance.now() ||
         !sameSurface(o.view, view)) {
       clear()
       throw new WebUseActionError('stale_observation', '观察已过期，请重新观察当前应用')
@@ -70,7 +71,7 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
     if (command === 'list_apps') return { apps: apps() }
     if (command === 'open_app') {
       clear()
-      const opened = await open(String(args.appId), signal)
+      const opened = await openWithGuide(String(args.appId), signal)
       requireForeground(signal)
       onSurface?.(surface())
       return opened
@@ -104,7 +105,10 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
       }
       return result
     }
-    const o = current(view, args.observationId)
+    const id = typeof args.target === 'string' ? args.target : ''
+    const clicking = command === 'tap' || command === 'double_tap'
+    const layoutSensitive = !(clicking && id)
+    const o = current(view, args.observationId, layoutSensitive)
     if (command === 'app_action') {
       if (typeof args.name !== 'string' || !o.actions.has(args.name) ||
           typeof args.json !== 'string' || args.json.length > 12000) {
@@ -112,13 +116,7 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
       }
       const input: unknown = JSON.parse(args.json)
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('应用操作参数必须是 JSON 对象')
-      clear()
-      requireForeground(signal)
-      const output: unknown = await executeWebUseAction(view.appId, args.name, input, signal)
-      requireForeground(signal)
-      if (output === undefined) throw Error('应用未确认动作结果，请重新观察')
-      if (JSON.stringify(output).length > 8192) throw Error('应用结果过大，请重新观察并核对')
-      return { performed: command, result: output, observeAgain: true }
+      return runAppAction(view, args.name, input as Args, signal, () => { current(surface(), o.id); clear() })
     }
     if (command === 'stroke') {
       const picture = o.picture
@@ -200,7 +198,6 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
           message: '已发送笔画，画布回看未能完成，请重新观察再决定下一步' } }
       }
     }
-    const id = typeof args.target === 'string' ? args.target : ''
     const target = id ? getTarget(view, o, id) : undefined
     if (command === 'scroll') {
       clear()
@@ -215,13 +212,23 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
     const candidate = target ?? focused ?? undefined
     if (candidate) {
       await waitStable(view, candidate, signal)
-      current(surface(), o.id)
+      current(surface(), o.id, layoutSensitive)
       if (id && getTarget(view, o, id) !== candidate) {
         throw new WebUseActionError('stale_observation', '等待过程中目标已变化')
       }
     }
-    const { element: el, point } = resolvePoint(view, candidate, candidate ? undefined :
+    const resolved = resolvePoint(view, candidate, candidate ? undefined :
       coordinate(command === 'drag' || command === 'swipe' ? args.from : [args.x, args.y]))
+    const el = resolved.element
+    let point = resolved.point
+    if (clicking) {
+      point = await aimClick(view, el, signal, target ? undefined : point)
+      current(surface(), o.id, layoutSensitive)
+      if (!target && o.picture) checkPicture(view, o.picture)
+      if (target && getTarget(view, o, id) !== target) {
+        throw new WebUseActionError('stale_observation', '移动光标时目标已变化')
+      }
+    }
     const destination = command === 'drag' ? resolvePoint(view,
       id ? getTarget(view, o, String(args.destination)) : undefined, id ? undefined : coordinate(args.to)) : undefined
     requireForeground(signal)
@@ -231,7 +238,6 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
         .filter(Boolean).join(' / ').slice(0, 96) : undefined
       const expect = typeof args.expect === 'string' ? args.expect.trim() : undefined
       const key = (id ? review.identity.key : JSON.stringify([review.identity.key, args.x, args.y])) + command
-      const clicking = command === 'tap' || command === 'double_tap'
       const previous = pendingTaps.get(key)
       if (clicking && previous && (previous.target === el || review.identity.contextual) &&
           sameSurface(view, previous.view) && previous.evidence === review.before) {
@@ -252,7 +258,7 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
       } else if (command === 'hover') {
         hover(view, el, point)
       } else if (command === 'press' && typeof args.key === 'string') {
-        press(view, el, args.key)
+        press(view, el, args.key, signal)
       } else if (destination) {
         await drag(view, el, destination.element, point, destination.point, signal, checkSurface)
       } else if (command === 'swipe') {
@@ -278,7 +284,7 @@ export function makeExecutor(onSurface?: (view: Surface) => void) {
         (result.status === 'changed' || picture))
       const updated = usable && latest && sameSurface(view, latest) ? remember(latest) : undefined
       if (updated) updated.o.picture = picture
-      return { performed: command, target: id || 'image', targetLabel: label,
+      return { performed: command, target: id || 'image', targetLabel: label, pointerSource: clicking ? 'click' : undefined,
         observeAgain: !updated, feedback: result, ...movement, ...after,
         observationId: updated?.o.id, elements: updated?.descriptions }
     } finally {

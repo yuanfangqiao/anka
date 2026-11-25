@@ -1,6 +1,7 @@
 """Isolated integration provider: the production harness, transport and page run unchanged."""
 import base64
 import json
+import os
 import socket
 import time
 from contextlib import asynccontextmanager
@@ -8,9 +9,13 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import HTTPException, Request
 from app import auth, deps, settings
+from web_use_cicd import REQUEST as CICD_REQUEST, install_copy, run as cicd_run
+
+if os.environ.get('ANKA_TEST_CICD') == '1':
+    install_copy()
 from app.main import app
 from web_use_closed_loop import GESTURES_REQUEST, LOCAL_REPAIR_REQUEST, gestures_run, local_repair_run
-from web_use_gestures import CURVES_REQUEST, REQUEST as TOUCH_REQUEST, run_curves, run_gestures
+from web_use_gestures import CURVES_REQUEST, REQUEST as TOUCH_REQUEST, run_arrival_checks, run_curves, run_gestures
 from web_use_precision import PRECISION_REQUEST, precision_run
 from web_use_quickdraw import DRAW_REQUEST, OBSERVE_REQUEST, RETRY_REQUEST, drawing_run, observation_run, repeated_error_run
 
@@ -47,6 +52,12 @@ class FixtureModel:
             return
         if messages[start]['content'] == TOUCH_REQUEST:
             yield from run_gestures(results)
+            return
+        if messages[start]['content'] in ('导航接管验收', '导航歧义验收'):
+            yield from run_arrival_checks(results, messages[start]['content'] == '导航接管验收')
+            return
+        if messages[start]['content'] == CICD_REQUEST:
+            yield from cicd_run(results)
             return
         if messages[start]['content'] == CURVES_REQUEST:
             yield from run_curves(results, messages[start:])
@@ -191,11 +202,14 @@ def dock_run(results):
     elif 'observationId' not in last:
         yield call('web_observe')
     elif any(e.get('editable') and e['label'] == '搜索关卡 = 海边' for e in last['elements']):
-        assert any(result.get('ok') is False and '重新观察' in result['error'] for result in results)
+        assert any(result.get('code') == 'resume_required' for result in results), results
         yield {'type': 'text', 'content': '已重新观察并核对输入结果'}
     else:
-        if len(results) == 2:
-            time.sleep(1.0)  # Give the browser time to take over after its first observation.
+        if not any(result.get('code') == 'resume_required' for result in results):
+            assert not any(result.get('performed') == 'tap' for result in results), '接管前不应点击编辑器'
+            control = next(e for e in last['elements'] if e['name'] == '打开编辑器')
+            yield call('web_tap', observationId=last['observationId'], target=control['id'])
+            return
         control = next(e for e in last['elements'] if e.get('editable'))
         yield call('web_fill', observationId=last['observationId'], target=control['id'], text='海边')
 

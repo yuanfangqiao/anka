@@ -19,6 +19,7 @@ const width = computed(() => props.desktop && props.reservedWidth
 <template>
   <div
     v-if="desktop || dockApps.length"
+    data-web-use-dock
     class="relative z-40 w-full transition-[height] duration-300 ease-out"
     :style="{ height: baseHeight * dockScale + 'px', width }"
   >

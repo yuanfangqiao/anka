@@ -26,13 +26,45 @@
 <div id="horizontal" aria-label="横向列表"><div>横向内容</div></div>
 <canvas width="280" height="120" aria-label="蓝绿画板"></canvas>
 <button id="visual" onclick="this.style.background = '#74adff'">改变外观</button>
+<button id="report-trigger" data-web-use-command="show-report" data-web-use-command-args='{"runId":"RUN-A"}'>查看报告</button>
+<button id="hidden-trigger" hidden>隐藏命令</button>
 <output id="result"></output>
+<button data-web-use-command="show-report" data-web-use-command-args='{"runId":"RUN-B"}'>报告入口一</button>
+<button data-web-use-command="show-report" data-web-use-command-args='{"runId":"RUN-B"}'>报告入口二</button>
 <script src="/anka-sdk.js"></script>
 <script>
-  window.anka.commands.register('show-report', async () => {
-    await window.anka.navigation.push('/report')
-    return { opened: true }
-  }, { webUse: '打开测试报告页' })
+  const reportTrigger = document.querySelector('#report-trigger')
+  let reportNavigation
+  reportTrigger.addEventListener('click', () => {
+    reportNavigation = window.anka.navigation.push('/report')
+  })
+  window.anka.commands.register('show-report', async ({ runId }) => {
+    if (runId === 'RUN-B') return { checked: true }
+    await new Promise(resolve => window.setTimeout(resolve, 40))
+    reportTrigger.click()
+    document.querySelector('#hidden-trigger').click()
+    await reportNavigation
+    return { opened: Boolean(reportNavigation) }
+  }, { webUse: '打开或检查测试报告，参数 runId' })
+  window.anka.commands.register('route-check', async ({ phase }) => {
+    let nav = document.querySelector('#route-nav')
+    if (!nav) {
+      nav = document.createElement('nav')
+      nav.id = 'route-nav'
+      nav.style.cssText = 'position:fixed;bottom:16px;left:12px;background:white;z-index:5'
+      nav.innerHTML = '<button>概览</button><button>运行记录</button><button>日志</button>'
+      document.body.append(nav)
+    }
+    for (const button of nav.children) button.removeAttribute('aria-current')
+    await window.anka.navigation.push('/section-' + phase)
+    // The command resolves before the navigation menu finishes rendering.
+    setTimeout(() => {
+      nav.children[phase === 'initial' ? 0 : 1].setAttribute('aria-current', 'page')
+      if (phase === 'ambiguous') nav.children[2].setAttribute('aria-current', 'page')
+      nav.dataset.phase = phase
+    }, 80)
+    return { phase }
+  }, { webUse: '切换测试页面' })
   const slides = document.querySelector('#slides')
   const slide = document.querySelector('#slide')
   let start, last, page = 1

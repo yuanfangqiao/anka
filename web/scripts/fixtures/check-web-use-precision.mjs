@@ -8,9 +8,13 @@ export async function checkWebUsePrecision(context, page, base, viewport) {
     ws.on('framesent', ({ payload }) => {
       const result = JSON.parse(payload.toString()).data
       if (reordering || result?.appId !== 'web-use-precision' || !result.elements) return
-      reordering = frame.locator('tbody').evaluate(body => {
+      reordering = page.locator('iframe[data-web-use-frame="web-use-precision"]').evaluate(iframe => {
+        const body = iframe.contentDocument.querySelector('tbody')
+        const originalWidth = iframe.getBoundingClientRect().width
+        iframe.style.width = 'calc(100% - 12px)'
         const rows = [...body.children].reverse().map(row => row.cloneNode(true))
         body.replaceChildren(...rows)
+        return originalWidth - iframe.getBoundingClientRect().width
       })
     })
   })
@@ -28,7 +32,7 @@ export async function checkWebUsePrecision(context, page, base, viewport) {
   const events = (await stream.text()).split('\n').filter(line => line.startsWith('data: '))
     .map(line => JSON.parse(line.slice(6)))
   assert.ok(reordering, '观察后应用重排并替换了项目行')
-  await reordering
+  assert.ok(await reordering > 6, '同一个观察凭证覆盖了 iframe 布局变化')
   assert.equal(await frame.locator('tbody th').first().innerText(), '项目 B')
   assert.equal(await frame.locator('#save').getAttribute('data-attempts'), '1')
   assert.ok(events.some(ev => ev.type === 'text_delta' && ev.content === '通用定位与动作核对验收完成'),

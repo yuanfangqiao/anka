@@ -20,6 +20,8 @@ const emit = defineEmits<{ close: [] }>()
 type TabId = 'overview' | 'preview' | 'prompt' | 'payload' | 'result' | 'timing' | 'raw'
   | 'source' | 'request' | 'response'
 
+const pointerLabels = { click: '实际点击', command_entry: '命令入口', app_entry: '应用入口',
+  navigation: '命令执行后的导航项', none: '保留上次位置或待命点' }
 const activeTab = ref<TabId>('overview')
 const unix = ref(false)
 const copied = ref(false)
@@ -166,6 +168,7 @@ const previewOutput = computed(() => {
       <dl class="traj-overview">
         <div><dt>{{ TEXT.status }}</dt><dd :class="{ 'traj-error-text': status === TEXT.statusFailed }">{{ status }}</dd></div>
         <div><dt>{{ TEXT.turnAndStep }}</dt><dd>{{ TEXT.turnLabel(turn) }} · {{ group.title }}</dd></div>
+        <div v-if="cell.pointerSource"><dt>光标位置来源</dt><dd>{{ pointerLabels[cell.pointerSource] }}</dd></div>
         <div v-if="cell.toolName"><dt>{{ TEXT.tool }}</dt><dd>{{ cell.toolName }}</dd></div>
         <div><dt>{{ TEXT.startedAt }}</dt>
           <dd>

@@ -1,6 +1,8 @@
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { authUser } from '../../composables/useAuth'
-import { clearCursorClick, resetCursor } from './cursor'
+import { agentAim, clearCursorClick, resetCursor } from './cursor'
+import { APP_ENTRY } from './entryFeedback'
+import { settle } from './dom'
 import { makeExecutor } from './execute'
 import { WebUseActionError } from './errors'
 
@@ -9,6 +11,7 @@ export const webUseStatus = ref<'off' | 'connecting' | 'ready'>('off')
 export const webUseRunId = ref('')
 export const webUseActivity = ref<'idle' | 'waiting' | 'observing' | 'acting' | 'paused'>('idle')
 export const webUseCommand = ref('')
+export const webUseCommandName = ref('')
 
 let socket: WebSocket | undefined
 let clientId: string | undefined
@@ -22,7 +25,8 @@ const executor = makeExecutor(view => watchFrame(view.frame ? view.doc : undefin
 
 function handleManualInput(event: Event) {
   if (!event.isTrusted || !webUseRunId.value) return
-  if (event.currentTarget === document && !(event.target as Element)?.closest?.('[data-app-instance]')) return
+  if (event.currentTarget === document && !(event.target as Element)?.closest?.(`[data-app-instance],${APP_ENTRY}`) &&
+      !(event.type === 'keydown' && agentAim.value)) return
   pauseWebUse()
 }
 
@@ -46,6 +50,7 @@ function resetRun() {
   activeLease = undefined
   webUseRunId.value = ''
   webUseCommand.value = ''
+  webUseCommandName.value = ''
   webUseActivity.value = 'idle'
 }
 
@@ -78,8 +83,35 @@ export function bindWebUseRun(id: string, client: string) {
   if (webUseActivity.value === 'idle') webUseActivity.value = 'waiting'
 }
 
+async function waitForRunFeedback(signal: AbortSignal) {
+  signal.throwIfAborted()
+  // The first socket command can arrive before POST /api/chat returns the run ID.
+  if (!webUseRunId.value) await new Promise<void>((resolve, reject) => {
+    const stop = watch(webUseRunId, id => {
+      if (!id) return
+      cleanup()
+      resolve()
+    })
+    function cleanup() {
+      stop()
+      signal.removeEventListener('abort', abort)
+    }
+    function abort() {
+      cleanup()
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  await nextTick()
+  // Leave a paint between mounting the feedback and running the first command.
+  await settle(signal)
+  await settle(signal)
+}
+
 export function finishWebUseRun(id: string) {
-  if (webUseRunId.value === id) resetRun()
+  if (webUseRunId.value !== id) return
+  abortCommand?.abort()
+  resetRun()
 }
 
 function sendControl(type: 'pause' | 'resume') {
@@ -163,18 +195,22 @@ export function connectWebUse(): Promise<string> {
         ws.send(JSON.stringify({ type: 'result', id: msg.id, ok: false, error: '浏览器正在处理上一个动作' }))
         return
       }
-      if (activeLease !== msg.lease) { executor.clear(); resetCursor(); activeLease = msg.lease }
+      const firstCommand = activeLease !== msg.lease
+      if (firstCommand) { executor.clear(); resetCursor(); activeLease = msg.lease }
       commandId = msg.id
       const controller = new AbortController()
       abortCommand = controller
-      webUseCommand.value = msg.command
-      webUseActivity.value = ['observe', 'list_apps'].includes(msg.command) ? 'observing' : 'acting'
       const reply = (value: object) => {
         if (socket === ws && ws.readyState === WebSocket.OPEN && !controller.signal.aborted) {
           ws.send(JSON.stringify({ type: 'result', id: msg.id, ...value }))
         }
       }
       try {
+        if (firstCommand || !webUseRunId.value) await waitForRunFeedback(controller.signal)
+        webUseCommand.value = msg.command
+        webUseCommandName.value = msg.command === 'app_action' && typeof msg.args?.name === 'string'
+          ? msg.args.name.slice(0, 80) : ''
+        webUseActivity.value = ['observe', 'list_apps'].includes(msg.command) ? 'observing' : 'acting'
         const data = await executor.execute(msg.command, msg.args || {}, controller.signal, async (blob, slot) => {
           const url = '/api/web-use/image/' + encodeURIComponent(msg.id) + (slot === 'before' ? '?part=before' : '')
           const res = await fetch(url, {

@@ -10,7 +10,8 @@ import { checkQuickdrawFreehand } from './fixtures/check-quickdraw-freehand.mjs'
 import { checkWebUsePrecision } from './fixtures/check-web-use-precision.mjs'
 import { checkWebUseClosedLoop } from './fixtures/check-web-use-closed-loop.mjs'
 import { checkWebUseGestures } from './fixtures/check-web-use-gestures.mjs'
-
+import { checkCicdArrival, checkAmbiguousArrival } from './fixtures/check-web-use-arrival.mjs'
+import { checkOpeningPointer } from './fixtures/check-web-use-opening.mjs'
 const { chromium } = await import(process.env.ANKA_PLAYWRIGHT_MODULE || 'playwright')
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.dirname(web)
@@ -84,7 +85,6 @@ try {
     assert.equal(quickdraw.status(), 200, await quickdraw.text())
   }
   await setup.close()
-
   const installable = await browser.newContext()
   await login(installable, 'web-use-qa')
   const pwa = await installable.newPage()
@@ -94,22 +94,20 @@ try {
   assert.ok((await manifest.json()).icons.length)
   await pwa.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
   await installable.close()
-
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const context = await browser.newContext({ viewport, hasTouch: viewport.width < 500,
       permissions: ['microphone'], serviceWorkers: 'block' })
     await login(context, 'web-use-qa')
     await context.addInitScript(() => sessionStorage.setItem('pwa-standalone-hint', '1'))
     const page = await context.newPage()
+    const assertOpeningPointer = await checkOpeningPointer(page)
     const errors = []
-    let observing
     let client
     page.on('pageerror', error => errors.push(error.message))
     page.on('websocket', ws => {
       if (ws.url().includes('/api/web-use/ws')) ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(payload.toString())
         if (msg.type === 'ready') client = msg.clientId
-        if (msg.type === 'command' && msg.command === 'observe') observing?.()
       })
     })
     await page.goto(base + '/chat')
@@ -133,6 +131,7 @@ try {
       .map(line => JSON.parse(line.slice(6)))
     assert.ok(events.some(event => event.type === 'text_delta' && event.content === '网页操作验收完成'),
       JSON.stringify(events.filter(event => event.type === 'error' || event.type === 'tool_result')))
+    await assertOpeningPointer()
     const frame = page.frameLocator('iframe[data-web-use-frame="web-use-demo"]')
     await frame.locator('#score').filter({ hasText: '1/1' }).waitFor()
     assert.equal(await frame.locator('#search').inputValue(), '海边')
@@ -146,9 +145,11 @@ try {
     const history = await readFile(path.join(temp, 'data/ai/sessions', run.session_id + '.jsonl'), 'utf8')
     assert.doesNotMatch(history, /data:image\/[^;]+;base64,/)
     assert.doesNotMatch(history.split('\n').filter(line => line.includes('"synthetic": true')).join('\n'), /关卡列表|observation-/)
-    await checkAgentDock(page, frame, viewport, callback => { observing = callback })
+    await checkAgentDock(page, frame, viewport)
     await checkWebUsePrecision(context, page, base, viewport)
     await checkWebUseGestures(context, page, base, viewport)
+    await checkAmbiguousArrival(context, page, base, viewport)
+    if (process.env.ANKA_TEST_CICD === '1') await checkCicdArrival(context, page, base, viewport)
     await checkWebUseClosedLoop(context, page, base, viewport, checkQuickdraw)
     if (checkQuickdraw) {
       await checkSequenceDiagram(context, page, base, viewport)
@@ -238,7 +239,7 @@ async function checkSequenceDiagram(context, page, base, viewport) {
   console.log('PASS ' + viewport.width + '：Quickdraw 新白板、七条可编辑消息、保留旧画板与重载恢复')
 }
 
-async function checkAgentDock(page, frame, viewport, onObserve) {
+async function checkAgentDock(page, frame, viewport) {
   const orb = page.locator('.agent-orb')
   const dock = page.getByRole('navigation', { name: '应用 Dock' })
   const box = await orb.boundingBox()
@@ -276,22 +277,21 @@ async function checkAgentDock(page, frame, viewport, onObserve) {
   await frame.locator('#search').waitFor()
   await point(.15, .5)
   await input.fill('程序坞验收')
-  const observed = new Promise(resolve => onObserve(resolve))
   await form.getByRole('button', { name: '发送消息' }).click()
-  await observed
-  await page.locator('.agent-web-edge').waitFor()
-  await page.getByRole('button', { name: '接管', exact: true }).click()
+  await page.locator('.agent-web-status').getByText('Anka 正在点击', { exact: true }).waitFor()
+  await page.locator('.agent-web-cursor[data-aiming]').waitFor({ state: 'attached' })
+  await page.keyboard.press('Escape')
   const resume = page.getByRole('button', { name: '继续', exact: true })
   await resume.waitFor()
   await page.locator('.agent-web-edge').waitFor({ state: 'hidden' })
   await page.waitForTimeout(1300)
   assert.equal(await frame.locator('#search').inputValue(), '')
+  assert.equal(await frame.locator('#editor').isVisible(), false, '用户在滑移期间接管，控件未收到点击')
   await resume.click()
   await page.locator('.agent-result').getByText('已重新观察并核对输入结果').waitFor()
   assert.equal(await frame.locator('#search').inputValue(), '海边')
   console.log('PASS ' + viewport.width + '：程序坞四向、共享草稿、录音上传和同一任务接管继续')
 }
-
 async function snapshot(page, width, label) {
   if (!process.env.ANKA_DOCK_SCREENSHOTS) return
   const dir = path.join(root, '.screenshots', 'dock-agent')

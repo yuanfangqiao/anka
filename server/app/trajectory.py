@@ -8,6 +8,7 @@
 from collections import deque
 
 from app import attachments, trajectory_format as fmt, trajectory_store as store
+from app import trajectory_tools
 from app.plugins import session_log
 
 STOPPED_TEXTS = {'[已终止]'}
@@ -96,6 +97,8 @@ def build(session_id: str) -> dict | None:
 
         if kind == 'request':
             messages = store.request_messages(ev, trace_messages)
+            if pending and group:
+                trajectory_tools.recover_from_request(pending, group['cells'], messages, ts, line)
             user_messages = fmt.real_user_messages(messages)
             if is_trace:
                 trace_user_counts.add(len(user_messages))
@@ -223,7 +226,7 @@ def build(session_id: str) -> dict | None:
                         'tool', cursor,
                         text=f'{step.get("name") or "网页操作"} · {fmt.brief_url(args_text)}',
                         timeSeconds=round(elapsed / 1000, 3),
-                        toolName=step.get('name'),
+                        toolName=step.get('name'), callId=step.get('callId'),
                         inputDetail=args_text, outputDetail=result_text,
                         result=fmt.preview(result_text, 160),
                         resultPreviewMarkdown=fmt.preview(result_text, 160),
@@ -236,33 +239,23 @@ def build(session_id: str) -> dict | None:
 
         if kind == 'tool_result':
             name = ev.get('tool')
-            target = next((c for c in pending if c.get('toolName') == name), None)
-            if target is None and pending:
-                target = pending[0]
+            matches = trajectory_tools.result_candidates(pending, group['cells'], ev)
+            if len(matches) > 1:
+                continue  # Old identical calls need the next request's ID-bearing receipts.
+            target = matches[0] if matches else None
             result_text, _ = fmt.clip(ev.get('result'))
             if target is None:
                 add_cell('tool', ts, text=name or '工具',
-                         toolName=name, inputDetail=fmt.clip(ev.get('args') or {}, 4000)[0],
+                         toolName=name, callId=ev.get('call_id'), inputDetail=fmt.clip(ev.get('args') or {}, 4000)[0],
                          outputDetail=result_text, result=fmt.preview(result_text, 160),
-                         isError=fmt.is_error(result_text),
-                         status='error' if fmt.is_error(result_text) else 'done',
+                         isError=fmt.is_error(ev.get('result')),
+                         status='error' if fmt.is_error(ev.get('result')) else 'done',
                          messageSource={'kind': 'tool', 'name': name},
                          raw={'event': 'tool_result', **ev}, line=line)
                 continue
-            pending.remove(target)
-            begin = float(target.pop('_response_ts', ts))
-            if tool_free_at is not None:
-                begin = max(begin, tool_free_at)
-            target['startedAt'] = fmt.ms(begin)
-            target['timeSeconds'] = round(max(0, ts - begin), 3)
-            target['outputDetail'] = result_text
-            target['result'] = fmt.preview(result_text, 160)
-            target['resultPreviewMarkdown'] = fmt.preview(result_text, 160)
-            target['isError'] = fmt.is_error(result_text)
-            target['status'] = 'error' if target['isError'] else 'done'
-            target['line'] = line
-            target['raw'] = {'event': 'tool_result', 'tool': name,
-                             'args': ev.get('args'), 'result': result_text}
+            trajectory_tools.complete(pending, target, ev.get('result'), ts, line, tool_free_at)
+            if ev.get('pointer_source'):
+                target['pointerSource'] = ev['pointer_source']
             tool_free_at = ts
             continue
 

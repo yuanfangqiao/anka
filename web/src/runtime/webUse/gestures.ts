@@ -1,4 +1,5 @@
 import { pointerEvent, samplePath, type Point } from './act'
+import { watchCommandClicks } from './clickFeedback'
 import { trackPointer } from './cursor'
 import { allowed, hit, settle, type Surface } from './dom'
 import { WebUseActionError } from './errors'
@@ -22,7 +23,7 @@ export function hover(view: Surface, target: Element, p: Point) {
   }
 }
 
-export function press(view: Surface, target: Element, chord: string) {
+export function press(view: Surface, target: Element, chord: string, signal: AbortSignal) {
   const win = view.doc.defaultView!
   const [modifier, last] = chord.split('+')
   const key = (last ?? modifier) === 'Space' ? ' ' : last ?? modifier
@@ -32,8 +33,13 @@ export function press(view: Surface, target: Element, chord: string) {
   if (!allowed(view, target)) throw new WebUseActionError('stale_observation', '聚焦后目标已变化')
   // Dispatch only inside the app. Browser shortcuts and native text defaults
   // cannot be produced here. Use web_fill for editing field values.
-  target.dispatchEvent(new win.KeyboardEvent('keydown', event))
-  target.dispatchEvent(new win.KeyboardEvent('keyup', event))
+  const stopClickFeedback = watchCommandClicks(view, signal)
+  try {
+    target.dispatchEvent(new win.KeyboardEvent('keydown', event))
+    target.dispatchEvent(new win.KeyboardEvent('keyup', event))
+  } finally {
+    stopClickFeedback()
+  }
 }
 
 export async function drag(view: Surface, source: Element, destination: Element, from: Point, to: Point,

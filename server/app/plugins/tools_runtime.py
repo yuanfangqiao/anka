@@ -59,13 +59,13 @@ class Tools(Service):
             })
         return result
 
-    def execute(self, tool_name: str, args: dict) -> str:
+    def execute(self, tool_name: str, args: dict, *, call_id=None) -> str:
         """执行工具 —— 三段 waterfall 流水线"""
         tool = self._tools.get(tool_name)
         if tool is None:
             return f'error: tool "{tool_name}" not found'
 
-        exec_ctx = {'tool_name': tool_name, 'args': args}
+        exec_ctx = {'tool_name': tool_name, 'args': args, 'call_id': call_id}
 
         # 第一段：pre-execute（单调守卫：返回非 None/False 即拦截）
         pre_result = self.ctx.events.serial('tools/pre-execute', exec_ctx)

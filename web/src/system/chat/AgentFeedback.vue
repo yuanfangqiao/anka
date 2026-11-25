@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { pauseWebUse, resumeWebUse, webUseActivity, webUseCommand, webUseRunId } from '../../runtime/webUse/client'
-import { agentClick, agentCursor } from '../../runtime/webUse/cursor'
+import { pauseWebUse, resumeWebUse, webUseActivity, webUseCommand, webUseCommandName, webUseRunId } from '../../runtime/webUse/client'
+import { agentAim, agentClick, agentCursor, agentCursorHome, agentEntry, arrivalLabel } from '../../runtime/webUse/cursor'
 import { useChat } from './useChat'
 
 const { stopRun } = useChat()
@@ -14,23 +14,28 @@ const message = computed(() => {
   switch (webUseActivity.value) {
     case 'paused': return '你已接管，网页操作暂停'
     case 'observing': return 'Anka 正在查看页面'
-    case 'acting': return 'Anka ' + (labels[webUseCommand.value] ?? '正在操作')
-    default: return 'Anka 正在准备下一步'
+    case 'acting': return webUseCommandName.value ? 'Anka 正在执行 ' + webUseCommandName.value
+      : 'Anka ' + (labels[webUseCommand.value] ?? '正在操作')
+    default: return arrivalLabel.value ? 'Anka 已进入「' + arrivalLabel.value + '」' : 'Anka 正在准备下一步'
   }
 })
 const showEdge = computed(() => !!webUseRunId.value && webUseActivity.value !== 'paused')
 const pointerCommands = new Set(['tap', 'double_tap', 'hover', 'drag', 'swipe', 'stroke'])
-const pointing = computed(() => webUseActivity.value === 'acting' && pointerCommands.has(webUseCommand.value))
+const cursor = computed(() => agentAim.value ?? agentCursor.value)
+const pointing = computed(() => !!(agentAim.value || agentClick.value || agentEntry.value) ||
+  webUseActivity.value === 'acting' && pointerCommands.has(webUseCommand.value))
 const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translate3d(${x}px, ${y}px, 0)` })
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="showEdge" class="agent-web-edge" :data-phase="webUseActivity" aria-hidden="true" />
-    <div v-if="agentClick" :key="agentClick.key" class="agent-web-click"
+    <div v-if="showEdge && agentEntry" :key="agentEntry.key" class="agent-web-entry"
+      :style="position(agentEntry)" aria-hidden="true" />
+    <div v-if="showEdge && agentClick" :key="agentClick.key" class="agent-web-click"
       :style="position(agentClick)" aria-hidden="true" />
-    <div v-if="showEdge" class="agent-web-cursor" :class="{ parked: !agentCursor, resting: !pointing }"
-      :style="agentCursor ? position(agentCursor) : undefined" aria-hidden="true">
+    <div v-if="showEdge && cursor" class="agent-web-cursor" :class="{ resting: !pointing }"
+      :data-aiming="agentAim ? '' : undefined" :style="position(cursor)" aria-hidden="true">
       <span class="agent-web-cursor-tip" />
     </div>
     <div v-if="webUseRunId" class="agent-web-status" aria-label="网页操作状态">
@@ -39,6 +44,11 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
       <button v-if="webUseActivity === 'paused'" type="button" @click="resumeWebUse">继续</button>
       <button v-else type="button" @click="pauseWebUse">接管</button>
       <button type="button" class="agent-web-end" @click="stopRun(webUseRunId)">结束</button>
+      <span ref="agentCursorHome" class="agent-web-home" aria-hidden="true">
+        <span v-if="showEdge && !cursor" class="agent-web-cursor resting" data-waiting>
+          <span class="agent-web-cursor-tip" />
+        </span>
+      </span>
     </div>
   </Teleport>
 </template>
@@ -91,15 +101,12 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
 }
 .agent-web-edge[data-phase="observing"] { opacity: .72; }
 .agent-web-edge[data-phase="waiting"] { opacity: .54; }
-.agent-web-cursor, .agent-web-click {
+.agent-web-cursor, .agent-web-click, .agent-web-entry {
   position: fixed; top: 0; left: 0; width: 0; height: 0;
   pointer-events: none; z-index: 2147483646;
 }
 .agent-web-cursor { z-index: 2147483647; }
-.agent-web-cursor.parked {
-  left: calc(50% - min(132px, 39vw)); top: calc(env(safe-area-inset-top, 0px) + 15px);
-}
-.agent-web-cursor.parked, .agent-web-cursor.resting {
+.agent-web-cursor.resting {
   opacity: .72;
 }
 .agent-web-cursor-tip {
@@ -121,6 +128,12 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
   box-shadow: 0 0 9px #268dff, inset 0 0 5px #268dff8c;
   animation: agent-click 340ms ease-out both;
 }
+.agent-web-entry::after {
+  content: ''; position: absolute; inset: -15px auto auto -15px; width: 30px; height: 30px;
+  border: 2px solid #70b5ff; border-radius: 9px;
+  box-shadow: 0 0 10px #268dff;
+  animation: agent-entry 380ms ease-out both;
+}
 .agent-web-status {
   position: fixed; z-index: 86; top: calc(env(safe-area-inset-top, 0px) + 9px);
   left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px);
@@ -128,6 +141,8 @@ const position = ({ x, y }: { x: number; y: number }) => ({ transform: `translat
   background: var(--bg-1); color: var(--text-0); border: 1px solid var(--line);
   border-radius: 999px; box-shadow: 0 4px 20px #26457723; font-size: 12px; pointer-events: none;
 }
+.agent-web-home { position: absolute; left: 50%; top: calc(100% + 6px); pointer-events: none; }
+.agent-web-home .agent-web-cursor { position: absolute; opacity: .55; }
 .agent-web-dot { width: 6px; height: 6px; flex: none; background: var(--primary); border-radius: 50%; }
 .agent-web-dot.paused { background: var(--warn); }
 .agent-web-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -138,8 +153,9 @@ button { color: var(--primary); padding: 4px 6px; cursor: pointer; pointer-event
   from { transform: scale(.6); opacity: 1; }
   to { transform: scale(1.9); opacity: 0; }
 }
+@keyframes agent-entry { 65% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .agent-web-edge, .agent-web-click::after { animation: none; }
+  .agent-web-edge, .agent-web-click::after, .agent-web-entry::after { animation: none; }
   .agent-web-edge { transition: none; }
 }
 </style>

@@ -11,7 +11,9 @@ export function sameSurface(a: Surface, b: Surface) {
 
 export function track(view: Surface) {
   let invalidated = false
+  let layoutChanged = false
   const invalidate = () => { invalidated = true }
+  const invalidateLayout = () => { layoutChanged = true }
   const placement = view.frame ?? view.host
   const bounds = rectOf(placement)
   const affectsView = (target: EventTarget | null) => {
@@ -19,31 +21,32 @@ export function track(view: Surface) {
     const node = target as Node
     return node === view.doc || view.root.contains(node) || node.contains(placement)
   }
-  const scroll = (event: Event) => { if (affectsView(event.target)) invalidate() }
+  const scroll = (event: Event) => { if (affectsView(event.target)) invalidateLayout() }
   const userInput = (event: Event) => {
     if (event.isTrusted && affectsView(event.target)) invalidate()
   }
-  // Resolve DOM identities again at execution time. Application revisions,
-  // viewport changes and user input invalidate the entire observation.
+  // Application revisions and user input invalidate identity. Layout changes
+  // only invalidate positions based on a previous viewport or screenshot.
   const mutations = new MutationObserver(invalidate)
   mutations.observe(view.root, { subtree: true, attributes: true,
     attributeFilter: ['data-web-use-revision'] })
   const windows = new Set([window, view.doc.defaultView!])
   for (const win of windows) {
     win.addEventListener('scroll', scroll, true)
-    win.addEventListener('resize', invalidate)
+    win.addEventListener('resize', invalidateLayout)
     win.addEventListener('pointerdown', userInput, true)
     win.addEventListener('keydown', userInput, true)
     win.addEventListener('input', userInput, true)
   }
   view.frame?.addEventListener('load', invalidate)
   return {
-    invalid: () => invalidated || mutations.takeRecords().length !== 0 || !sameRect(bounds, rectOf(placement)),
+    invalid: (layoutSensitive = true) => invalidated || mutations.takeRecords().length !== 0 ||
+      (layoutSensitive && (layoutChanged || !sameRect(bounds, rectOf(placement)))),
     dispose() {
       mutations.disconnect()
       for (const win of windows) {
         win.removeEventListener('scroll', scroll, true)
-        win.removeEventListener('resize', invalidate)
+        win.removeEventListener('resize', invalidateLayout)
         win.removeEventListener('pointerdown', userInput, true)
         win.removeEventListener('keydown', userInput, true)
         win.removeEventListener('input', userInput, true)

@@ -129,7 +129,7 @@ export function hit(view: Surface, x: number, y: number) {
   return el && allowed(view, el) ? el : null
 }
 
-export function reachablePoint(view: Surface, el: Element) {
+export function pointOnElement(el: Element, at: (x: number, y: number) => Element | null) {
   const r = el.getBoundingClientRect()
   const vw = el.ownerDocument.documentElement.clientWidth
   const vh = el.ownerDocument.documentElement.clientHeight
@@ -146,7 +146,11 @@ export function reachablePoint(view: Surface, el: Element) {
     { x: left + ex, y: top + ey }, { x: right - ex, y: top + ey },
     { x: left + ex, y: bottom - ey }, { x: right - ex, y: bottom - ey },
   ].find(point => {
-    const actual = hit(view, point.x, point.y)
+    const actual = at(point.x, point.y)
     return actual && (actual === el || el.contains(actual))
   }) ?? null
+}
+
+export function reachablePoint(view: Surface, el: Element) {
+  return pointOnElement(el, (x, y) => hit(view, x, y))
 }

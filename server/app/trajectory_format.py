@@ -99,7 +99,14 @@ def real_user_messages(messages: list) -> list[dict]:
 
 
 def is_error(result: str) -> bool:
-    text = result.lstrip()
+    if isinstance(result, dict):
+        return result.get('ok') is False
+    text = str(result or '').lstrip()
+    if text.startswith('{'):
+        try:
+            return json.loads(text).get('ok') is False
+        except ValueError:
+            pass
     return text[:5].lower() == 'error' or text.startswith('Traceback')
 
 

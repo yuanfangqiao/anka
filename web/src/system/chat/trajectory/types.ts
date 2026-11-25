@@ -31,6 +31,7 @@ export interface TrajectoryCell {
   text: string
   isError: boolean
   status: 'running' | 'done' | 'error'
+  pointerSource?: 'click' | 'command_entry' | 'app_entry' | 'navigation' | 'none'
   toolName?: string | null
   callId?: string | null
   previewMarkdown?: string | null

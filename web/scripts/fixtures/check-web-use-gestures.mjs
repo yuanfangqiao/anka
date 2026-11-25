@@ -61,8 +61,8 @@ async function checkCurves(context, page, base, viewport) {
   if (reduceMotion) await page.emulateMedia({ reducedMotion: 'reduce' })
   // Trace feedback from the host DOM across the full run, including short-lived events.
   const trace = () => {
-    const seen = window.feedbackTrace = { clicks: [], cursor: [], gaps: 0, parked: false }
-    let pulse, position
+    const seen = window.feedbackTrace = { clicks: [], entries: [], cursor: [], aims: 0, gaps: 0 }
+    let pulse, marker, position
     document.addEventListener('DOMContentLoaded', () => {
       const style = document.createElement('style')
       style.textContent = 'iframe[data-web-use-frame="web-use-gestures"] { width: calc(100% - .625px); ' +
@@ -72,6 +72,7 @@ async function checkCurves(context, page, base, viewport) {
     })
     new MutationObserver(() => {
       const click = document.querySelector('.agent-web-click')
+      const entry = document.querySelector('.agent-web-entry')
       const cursor = document.querySelector('.agent-web-cursor')
       const edge = document.querySelector('.agent-web-edge')
       if (click && click !== pulse) {
@@ -85,10 +86,16 @@ async function checkCurves(context, page, base, viewport) {
         position = cursor.style.transform
         const box = cursor.getBoundingClientRect()
         seen.cursor.push({ x: box.x, y: box.y, pointerEvents: getComputedStyle(cursor).pointerEvents })
+        if (cursor.hasAttribute('data-aiming')) seen.aims++
       }
-      if (cursor?.classList.contains('parked') && !seen.clicks.length) seen.parked = true
-      if (edge && seen.clicks.length && (!cursor || cursor.classList.contains('parked')) && !click) seen.gaps++
-    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-phase'] })
+      if (entry && entry !== marker) {
+        marker = entry
+        const { x, y } = entry.getBoundingClientRect()
+        const app = document.elementFromPoint(x, y)?.closest('[data-web-use-app]')?.dataset.webUseApp
+        seen.entries.push({ x, y, app })
+      }
+      if (edge && seen.clicks.length && !cursor && !click) seen.gaps++
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-phase', 'data-aiming'] })
   }
   // addInitScript also installs the observer on the full /chat reload.
   await page.addInitScript(trace)
@@ -160,7 +167,7 @@ async function checkCurves(context, page, base, viewport) {
     assert.ok(corner.some(([x, y]) => Math.hypot(x - .82 * 280, y - 24) < 1.5), corner)
 
     const seen = await page.evaluate(() => window.feedbackTrace)
-    assert.equal(seen.clicks.length, 3, '三次点击各产生一圈，聚焦时被拦截的按钮不产生光圈')
+    assert.equal(seen.clicks.length, 4, '三个直接点击和一次可见控件的程序化点击各产生光圈')
     for (const entry of seen.clicks) {
       assert.ok(Math.hypot(entry.x - entry.tipX, entry.y - entry.tipY) < .05, '箭头尖端和点击光圈同帧对齐')
     }
@@ -168,9 +175,21 @@ async function checkCurves(context, page, base, viewport) {
     const native = await frame.locator('body').evaluate(el => el.ownerDocument.defaultView.nativePointer)
     assert.ok(native && Math.hypot(native[0] - click[0], native[1] - click[1]) < .75,
       JSON.stringify({ native, click, host: seen.clicks[0] }))
+    const commandClick = seen.clicks.at(-1)
+    await page.mouse.move(commandClick.x, commandClick.y)
+    const commandTarget = await frame.locator('body').evaluate(el => {
+      const doc = el.ownerDocument
+      return doc.elementFromPoint(...doc.defaultView.nativePointer)?.id
+    })
+    assert.equal(commandTarget, 'report-trigger', '应用命令激活可见按钮时指针移到该按钮')
+    assert.ok(seen.entries.some(entry => entry.app === 'web-use-demo'), '跨应用导航自动标出可见 Dock 入口')
+    const commandEntries = seen.entries.filter(entry => !entry.app)
+    assert.equal(commandEntries.length, 1, '仅唯一匹配命令参数的入口有标记，有歧义的命令仍执行')
+    assert.ok(Math.hypot(commandEntries[0].x - commandClick.x, commandEntries[0].y - commandClick.y) < .05)
+    if (reduceMotion) assert.equal(seen.aims, 0, '减少动态效果时直接显示落点')
+    else assert.ok(seen.aims > 4, '桌面光标在点击与导航前逐帧移动')
     assert.match(seen.clicks[0].animation, reduceMotion ? /^none$/ : /^agent-click/)
     assert.ok(seen.cursor.length > 6 && seen.cursor.every(point => point.pointerEvents === 'none'))
-    assert.ok(seen.parked, '首个坐标动作前显示待命指针')
     assert.equal(seen.gaps, 0, '等待、观察和切换应用时保留真实落点')
     await page.locator('.agent-web-cursor').waitFor({ state: 'detached' })
     await page.locator('.agent-web-edge').waitFor({ state: 'detached' })

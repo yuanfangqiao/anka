@@ -69,17 +69,22 @@ def run_curves(results, messages):
         yield call('observe')
     elif n == 13:
         assert any(action['name'] == 'show-report' for action in last['actions'])
-        yield call('app_action', observationId=last['observationId'], name='show-report', json='{}')
+        yield call('app_action', observationId=last['observationId'], name='show-report', json='{"runId":"RUN-A"}')
     elif n == 14:
         assert last['result']['opened']
         yield call('observe')
     elif n == 15:
         assert last['route'].endswith('/report')
-        yield call('open_app', appId='web-use-demo')
+        yield call('app_action', observationId=last['observationId'], name='show-report', json='{"runId":"RUN-B"}')
     elif n == 16:
-        assert last['ready'] and last['appId'] == 'web-use-demo'
+        assert last['result']['checked']
         yield call('observe')
     elif n == 17:
+        yield call('open_app', appId='web-use-demo')
+    elif n == 18:
+        assert last['ready'] and last['appId'] == 'web-use-demo'
+        yield call('observe')
+    elif n == 19:
         assert last['appId'] == 'web-use-demo'
         yield call('open_app', appId='web-use-gestures')
     else:
@@ -158,3 +163,23 @@ def run_gestures(results):
         assert n == 23 and last['feedback']['status'] == 'confirmed'
         assert results[2]['feedback']['valueMatches'] is True
         yield {'type': 'text', 'content': '手势和截图像素验收通过'}
+
+
+def run_arrival_checks(results, handoff):
+    count = len(results)
+    last = results[-1] if results else {}
+    if count == 0:
+        yield {'type': 'tool_call', 'tool': 'web_open_app', 'args': {'appId': 'web-use-gestures'}}
+    elif count in (1, 3, 5):
+        yield {'type': 'tool_call', 'tool': 'web_observe', 'args': {}}
+    elif count in (2, 4):
+        phase = 'initial' if count == 2 else 'handoff' if handoff else 'ambiguous'
+        yield {'type': 'tool_call', 'tool': 'web_app_action', 'args': {
+            'name': 'route-check', 'json': '{"phase":"' + phase + '"}', 'observationId': last['observationId']}}
+    else:
+        assert results[2]['pointerSource'] == 'navigation', results[2]
+        if handoff:
+            assert results[4].get('code') == 'resume_required', results[4]
+        else:
+            assert results[4]['pointerSource'] == 'none', results[4]
+        yield {'type': 'text', 'content': '导航状态已核对'}

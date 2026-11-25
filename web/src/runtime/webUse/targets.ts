@@ -1,5 +1,6 @@
 import { canvasPictureRect, type Picture } from './capture'
-import { allowed, hit, reachablePoint, rectOf, settle, type Surface } from './dom'
+import { allowed, hit, reachablePoint, rectOf, settle, topPoint, type Surface } from './dom'
+import { aimCursor } from './cursor'
 import { WebUseActionError } from './errors'
 import { sameRect } from './observationState'
 import { modalAllows } from './semantics'
@@ -28,6 +29,19 @@ export function resolvePoint(view: Surface, element: Element | undefined, point?
     throw new WebUseActionError('target_obstructed', '目标被遮挡或在活动弹窗之外，请重新观察')
   }
   return { element: element ?? actual, point: p }
+}
+
+export async function aimClick(view: Surface, target: Element, signal: AbortSignal, imagePoint?: Point) {
+  const locate = () => {
+    const { point, element } = resolvePoint(view, imagePoint ? undefined : target, imagePoint)
+    if (element !== target) throw new WebUseActionError('stale_observation', '图像落点的控件已变化，请重新观察')
+    return point
+  }
+  await aimCursor(() => {
+    const { x, y } = locate()
+    return topPoint(view, x, y)
+  }, signal)
+  return locate()
 }
 
 export async function waitStable(view: Surface, target: Element, signal: AbortSignal) {
