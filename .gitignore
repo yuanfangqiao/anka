@@ -42,7 +42,7 @@ logs/
 # ===== M13/M14 运行时数据（凭据/会话日志/插件备份） =====
 .plugin-backup/
 server/data
-/data/
+/data
 /cache/
 /run/
 /workspace/
