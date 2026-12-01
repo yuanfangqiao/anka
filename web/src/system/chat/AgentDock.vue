@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight } from 'lucide-vue-next'
 import DockBar from '../../components/DockBar.vue'
+import { MOBILE_DOCK_HEIGHT } from '../../components/dock/useDock'
 import { useAppNavigation } from '../../services/navigation'
 import { detectPlatform } from '../useInstallPrompt'
 import AgentQuickInput from './AgentQuickInput.vue'
@@ -30,9 +31,11 @@ const resultVisible = ref(false)
 let resultTimer = 0
 
 const scale = computed(() => props.desktop && detectPlatform() === 'desktop' ? 2 / 3 : 1)
-const orbSize = computed(() => props.desktop ? 58 * scale.value : 72)
+const orbSize = computed(() => props.desktop ? 58 * scale.value : MOBILE_DOCK_HEIGHT)
+const orbGap = computed(() => props.desktop ? 8 : 16)
 const styles = computed(() => ({
   '--agent-size': orbSize.value + 'px',
+  '--agent-gap': orbGap.value + 'px',
   '--agent-inset': (props.desktop ? 8 * scale.value : 0) + 'px',
   '--agent-keyboard': keyboardOffset.value + 'px',
   '--agent-viewport': availableHeight.value + 'px',
@@ -143,7 +146,7 @@ onBeforeUnmount(() => {
   <div class="agent-dock" :style="styles"
     :class="{ desktop, 'is-quick': mode === 'quick', 'is-chat': mode === 'chat', 'close-down': closeDown }">
     <div class="dock-slot">
-      <DockBar class="app-dock" :desktop="desktop" :reserved-width="orbSize + 8" :inert="mode === 'quick'" />
+      <DockBar class="app-dock" :desktop="desktop" :reserved-width="desktop ? orbSize + orbGap : undefined" :inert="mode === 'quick'" />
       <div class="quick-slot" :inert="mode !== 'quick'">
         <AgentQuickInput ref="quick" @sent="rememberQuickSend" @web-send="close(false, false)" />
       </div>

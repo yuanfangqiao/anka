@@ -9,6 +9,8 @@ import { useDockMenu } from './useDockMenu'
 import { useToast } from '../../composables/useToast'
 import { detectPlatform } from '../../system/useInstallPrompt'
 
+export const MOBILE_DOCK_HEIGHT = 60
+
 // 基准图标仍为 36px；电脑缩放后为 24px，图标净间距 8px、两侧留白 10px。
 const desktopSpacing = { icon: 36, gap: 12, padding: 15, border: 2 }
 
@@ -40,6 +42,19 @@ onMounted(() => {
   window.addEventListener('resize', onResize, { passive: true })
 })
 
+const scroller = ref<HTMLElement | null>(null)
+const mobileRowWidth = ref(Infinity)
+watch(scroller, (row, _, onCleanup) => {
+  if (!row || props.desktop) return
+  const observer = new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width
+    // 收窄时滚动区不可见，保留收窄前的容量。
+    if (width > 0) mobileRowWidth.value = width
+  })
+  observer.observe(row)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
 const maxWidthPx = computed(() => Math.min(
   Math.round(winWidth.value * 0.92), MAX_DOCK_W,
   Math.floor((winWidth.value - (props.reservedWidth ?? 0) - 24) / dockScale.value),
@@ -50,8 +65,7 @@ const capacity = computed(() =>
       ? (maxWidthPx.value - desktopSpacing.padding * 2 - desktopSpacing.border + desktopSpacing.gap)
         / (desktopSpacing.icon + desktopSpacing.gap)
       : (maxWidthPx.value - 24) / 42))
-    : Math.max(1, Math.min(maxVisible.value,
-      Math.floor((winWidth.value - 36 - (props.reservedWidth ?? 0)) / 40))),
+    : Math.max(1, Math.min(maxVisible.value, Math.floor(mobileRowWidth.value / 40))),
 )
 
 // 胶囊宽度必须显式计算：内容层全部 absolute inset-0（高度过渡交叉淡化），
@@ -78,7 +92,6 @@ const pages = computed<AppMeta[][]>(() => {
 })
 const pageCount = computed(() => pages.value.length)
 
-const scroller = ref<HTMLElement | null>(null)
 const pageIndex = ref(0)
 watch(pageCount, () => {
   pageIndex.value = 0

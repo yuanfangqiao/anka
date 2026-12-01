@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown } from 'lucide-vue-next'
 import { useDockContext } from './dockContext'
+import { MOBILE_DOCK_HEIGHT } from './useDock'
 import DockIndicator from './DockIndicator.vue'
 const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capacity, pillWidth, paged, pages, pageCount, scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, allApps, expandedHeight, gridCols, gridRows, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage, openFromGrid, restoreIfMinimized, onTrackClick, onNavClick, gestureStart, gestureMove, headerGestureMove, menu } = useDockContext()
 </script>
@@ -10,7 +11,7 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
   <div
     v-if="dockApps.length"
     class="relative z-40 w-full transition-[height] duration-300 ease-out"
-    :style="{ height: minimized ? '22px' : '72px' }"
+    :style="{ height: (minimized ? 22 : MOBILE_DOCK_HEIGHT) + 'px' }"
     @click="restoreIfMinimized"
     @touchstart.passive="gestureStart"
     @touchmove.passive="gestureMove"
@@ -33,12 +34,12 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
       <nav
         v-show="!minimized"
         class="glass-panel absolute inset-x-0 bottom-0 overflow-hidden rounded-[26px] shadow-card transition-[height] duration-300 ease-out"
-        :style="{ height: expanded ? expandedHeight + 'px' : '72px' }"
+        :style="{ height: (expanded ? expandedHeight : MOBILE_DOCK_HEIGHT) + 'px' }"
         aria-label="应用 Dock"
         @touchstart.passive="gestureStart"
         @touchmove.passive="gestureMove"
       >
-      <!-- 折叠层：翻页点（顶轨）/ 图标（中行）/ 当前应用指示（底轨），三行同轴对称 -->
+      <!-- 图标与状态标记垂直居中，翻页和收窄的触发区不参与行高分配。 -->
       <div
         class="absolute inset-0 flex flex-col px-1.5 transition-opacity duration-200"
         :class="expanded ? 'pointer-events-none opacity-0' : 'opacity-100'"
@@ -46,7 +47,7 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
         <!-- 顶轨：点圆点跳页，点空白向上展开（与桌面端一致；触屏另有上滑手势） -->
         <div
           v-if="pageCount > 1"
-          class="flex h-[13px] cursor-pointer items-start justify-center gap-1.5 pt-[4px]"
+          class="absolute inset-x-0 top-0 z-10 flex h-[9px] cursor-pointer items-start justify-center gap-1.5 pt-0.5"
           @click="onTrackClick"
         >
           <button
@@ -85,7 +86,7 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
               @keydown.shift.f10.prevent="menu.show(app.id, $event)"
             >
               <span
-                class="flex h-10 w-10 items-center justify-center rounded-[30%] text-white transition-transform duration-micro active:scale-90"
+                class="flex size-[34px] items-center justify-center rounded-[30%] text-white transition-transform duration-micro active:scale-90"
                 :class="[
                   app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-md shadow-brand/25' : '',
                   isActive(app.route) ? 'ring-2 ring-brand/70' : '',
@@ -94,21 +95,18 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
               >
                 <component :is="resolveIcon(app.icon)" :size="19" />
               </span>
-                <DockIndicator :app-id="app.id" :active="isActive(app.route)" />
+              <DockIndicator :app-id="app.id" :active="isActive(app.route)" />
             </button>
           </div>
         </div>
 
-        <!-- 底部留白：每个图标的状态指示已随图标一起翻页。 -->
-        <div class="h-[13px]"></div>
-
         <!-- 收窄触发区：dock 内部下方，悬停浮现向下箭头提示 -->
         <div
-          class="group/minzone absolute inset-x-0 bottom-0 flex h-3 cursor-pointer items-end justify-center"
+          class="group/minzone absolute inset-x-0 bottom-0 flex h-[9px] cursor-pointer items-end justify-center"
           title="收起 Dock"
           @click.stop="minimized = true"
         >
-          <ChevronDown :size="12" class="mb-px text-ink-2 opacity-0 transition-opacity duration-200 group-hover/minzone:opacity-100" />
+          <ChevronDown :size="12" class="pointer-events-none mb-px text-ink-2 opacity-0 transition-opacity duration-200 group-hover/minzone:opacity-100" />
         </div>
       </div>
 
@@ -166,7 +164,7 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
                 @keydown.shift.f10.prevent="menu.show(app.id, $event)"
               >
                 <span
-                  class="flex h-12 w-12 items-center justify-center rounded-[26%] text-white shadow-md transition-transform duration-micro group-active:scale-90"
+                  class="relative flex aspect-square w-12 max-w-full items-center justify-center rounded-[26%] text-white shadow-md transition-transform duration-micro group-active:scale-90"
                   :class="[
                     app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-brand/25' : '',
                     isActive(app.route) ? 'ring-2 ring-brand/70' : '',
@@ -174,8 +172,8 @@ const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capac
                   :style="appTileStyle(app)"
                 >
                   <component :is="resolveIcon(app.icon)" :size="22" />
+                  <DockIndicator :app-id="app.id" :active="isActive(app.route)" class="absolute -bottom-[5px] left-1/2 -translate-x-1/2" />
                 </span>
-                <DockIndicator :app-id="app.id" :active="isActive(app.route)" class="absolute top-[50px] left-1/2 -translate-x-1/2" />
                 <span
                   class="w-full truncate text-center text-[11px] leading-tight"
                   :class="isActive(app.route) ? 'font-medium text-ink-0' : 'text-ink-1'"

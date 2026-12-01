@@ -65,8 +65,11 @@ watch(isMobile, (mobile) => {
     <div
       v-if="!isLogin"
       class="shrink-0"
-      :class="isMobile ? 'px-3 pt-2' : 'flex justify-center'"
-      :style="isMobile ? { paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)' } : undefined"
+      :class="isMobile ? 'mx-auto pt-2' : 'flex justify-center'"
+      :style="isMobile ? {
+        width: 'min(calc(100% - 24px), max(85%, 296px))',
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
+      } : undefined"
     >
       <AgentDock :desktop="!isMobile" />
     </div>
