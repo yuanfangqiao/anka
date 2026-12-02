@@ -2,7 +2,6 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight } from 'lucide-vue-next'
 import DockBar from '../../components/DockBar.vue'
-import { MOBILE_DOCK_HEIGHT } from '../../components/dock/useDock'
 import { useAppNavigation } from '../../services/navigation'
 import { detectPlatform } from '../useInstallPrompt'
 import AgentQuickInput from './AgentQuickInput.vue'
@@ -16,6 +15,9 @@ const ChatMarkdown = defineAsyncComponent(() => import('./ChatMarkdown.vue'))
 type Mode = 'closed' | 'quick' | 'chat'
 type Direction = 'left' | 'up' | 'right' | 'down'
 const mode = ref<Mode>('closed')
+const dockMinimized = ref(false)
+const dockBar = ref<InstanceType<typeof DockBar>>()
+const restoreButton = ref<HTMLButtonElement>()
 const lastOpen = ref<Exclude<Mode, 'closed'>>('quick')
 const closeDown = ref(false)
 const quick = ref<InstanceType<typeof AgentQuickInput>>()
@@ -31,11 +33,12 @@ const resultVisible = ref(false)
 let resultTimer = 0
 
 const scale = computed(() => props.desktop && detectPlatform() === 'desktop' ? 2 / 3 : 1)
-const orbSize = computed(() => props.desktop ? 58 * scale.value : MOBILE_DOCK_HEIGHT)
-const orbGap = computed(() => props.desktop ? 8 : 16)
+const desktopOrbSize = computed(() => 58 * scale.value)
+const desktopGap = 8
 const styles = computed(() => ({
-  '--agent-size': orbSize.value + 'px',
-  '--agent-gap': orbGap.value + 'px',
+  '--agent-size': props.desktop ? desktopOrbSize.value + 'px' : undefined,
+  '--agent-scale': scale.value,
+  '--agent-gap': desktopGap + 'px',
   '--agent-inset': (props.desktop ? 8 * scale.value : 0) + 'px',
   '--agent-keyboard': keyboardOffset.value + 'px',
   '--agent-viewport': availableHeight.value + 'px',
@@ -61,6 +64,8 @@ async function open(next: 'quick' | 'chat') {
   if (next !== 'quick') quick.value?.cancelVoice()
   closeDown.value = false
   resultVisible.value = false
+  dockBar.value?.closeExpanded()
+  dockMinimized.value = false
   mode.value = next
   lastOpen.value = next
   await nextTick()
@@ -68,6 +73,21 @@ async function open(next: 'quick' | 'chat') {
   if (next === 'quick') quick.value?.focus()
   else chat.value?.focus()
 }
+
+async function restoreDock(event: MouseEvent) {
+  dockMinimized.value = false
+  if (event.detail !== 0) return
+  await nextTick()
+  const dockElement = dockBar.value?.$el as HTMLElement | undefined
+  dockElement?.querySelector<HTMLButtonElement>(props.desktop ? '.minimize-dock' : '.expand-dock')?.focus({ preventScroll: true })
+}
+
+watch(dockMinimized, async minimized => {
+  const dockElement = dockBar.value?.$el as HTMLElement | undefined
+  if (!minimized || !dockElement?.contains(document.activeElement)) return
+  await nextTick()
+  restoreButton.value?.focus({ preventScroll: true })
+})
 
 function close(down = false, restoreFocus = true) {
   if (mode.value === 'closed') return
@@ -143,37 +163,57 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="agent-dock" :style="styles"
-    :class="{ desktop, 'is-quick': mode === 'quick', 'is-chat': mode === 'chat', 'close-down': closeDown }">
-    <div class="dock-slot">
-      <DockBar class="app-dock" :desktop="desktop" :reserved-width="desktop ? orbSize + orbGap : undefined" :inert="mode === 'quick'" />
-      <div class="quick-slot" :inert="mode !== 'quick'">
-        <AgentQuickInput ref="quick" @sent="rememberQuickSend" @web-send="close(false, false)" />
-      </div>
-    </div>
-    <div ref="orb" class="agent-orb" role="group" aria-label="Anka">
-      <button class="direction left" type="button" aria-label="Anka 快捷输入" :aria-expanded="mode === 'quick'" @click="select('left')" />
-      <button class="direction up" type="button" aria-label="Anka 完整对话" :aria-expanded="mode === 'chat'" @click="select('up')" />
-      <button class="direction right" type="button" aria-label="Anka 向右收起" @click="select('right')" />
-      <button class="direction down" type="button" aria-label="Anka 向下收起" @click="select('down')" />
-      <span class="orb-center" aria-hidden="true" />
-    </div>
-    <section v-if="chatMounted" class="agent-dialog" aria-label="Anka 对话窗口" :inert="mode !== 'chat'">
-      <header>
-        <div class="chat-title"><img src="/icons/icon-192.png" alt="">Anka</div>
-        <div class="dialog-controls">
-          <button type="button" aria-label="向右收起对话" @click="close()"><ChevronRight :size="17" /></button>
-          <button type="button" aria-label="向下收起对话" @click="close(true)"><ChevronDown :size="17" /></button>
+  <div class="agent-dock-shell" :class="{ desktop }" :style="styles">
+    <div class="agent-dock"
+      :class="{ desktop, 'is-minimized': dockMinimized, 'is-quick': mode === 'quick', 'is-chat': mode === 'chat', 'close-down': closeDown }">
+      <div class="dock-slot">
+        <DockBar ref="dockBar" v-model:minimized="dockMinimized" class="app-dock" :desktop="desktop"
+          :reserved-width="desktop ? desktopOrbSize + desktopGap : undefined" :inert="mode === 'quick'" />
+        <div class="quick-slot" :inert="mode !== 'quick'">
+          <AgentQuickInput ref="quick" @sent="rememberQuickSend" @web-send="close(false, false)" />
         </div>
-      </header>
-      <div class="dialog-body"><ChatView ref="chat" embedded @web-send="close(false, false)" /></div>
-    </section>
-    <div v-if="mode !== 'chat' && (resultVisible || (mode === 'quick' && quickReply))" class="agent-result">
-      <ChatMarkdown role="status" class="agent-result-text" :source="(resultVisible ? lastWebUseResult?.text : quickReply) ?? ''" />
-      <button type="button" @click="open('chat')">打开对话</button>
-      <button v-if="resultVisible" type="button" @click="resultVisible = false">收起</button>
+      </div>
+      <div ref="orb" class="agent-orb" role="group" aria-label="Anka" :inert="dockMinimized"
+        @touchstart.passive="!desktop && dockBar?.gestureStart($event)"
+        @touchmove.passive="!desktop && dockBar?.gestureMove($event)">
+        <button class="direction left" type="button" aria-label="Anka 快捷输入" :aria-expanded="mode === 'quick'" @click="select('left')" />
+        <button class="direction up" type="button" aria-label="Anka 完整对话" :aria-expanded="mode === 'chat'" @click="select('up')" />
+        <button class="direction right" type="button" aria-label="Anka 向右收起" @click="select('right')" />
+        <button class="direction down" type="button" aria-label="Anka 向下收起" @click="select('down')" />
+        <span class="orb-center" aria-hidden="true" />
+      </div>
+      <section v-if="chatMounted" class="agent-dialog" aria-label="Anka 对话窗口" :inert="mode !== 'chat'">
+        <header>
+          <div class="chat-title"><img src="/icons/icon-192.png" alt="">Anka</div>
+          <div class="dialog-controls">
+            <button type="button" aria-label="向右收起对话" @click="close()"><ChevronRight :size="17" /></button>
+            <button type="button" aria-label="向下收起对话" @click="close(true)"><ChevronDown :size="17" /></button>
+          </div>
+        </header>
+        <div class="dialog-body"><ChatView ref="chat" embedded @web-send="close(false, false)" /></div>
+      </section>
+      <div v-if="mode !== 'chat' && (resultVisible || (mode === 'quick' && quickReply))" class="agent-result">
+        <ChatMarkdown role="status" class="agent-result-text" :source="(resultVisible ? lastWebUseResult?.text : quickReply) ?? ''" />
+        <button type="button" @click="open('chat')">打开对话</button>
+        <button v-if="resultVisible" type="button" @click="resultVisible = false">收起</button>
+      </div>
+      <AgentFeedback />
     </div>
-    <AgentFeedback />
+    <Transition name="agent-dock-line">
+      <button
+        v-if="dockMinimized"
+        ref="restoreButton"
+        type="button"
+        class="agent-dock-restore"
+        title="恢复 Dock"
+        aria-label="恢复 Dock"
+        @click="restoreDock"
+        @touchstart.passive="dockBar?.gestureStart($event)"
+        @touchmove.passive="dockBar?.gestureMove($event)"
+      >
+        <span aria-hidden="true"></span>
+      </button>
+    </Transition>
   </div>
 </template>
 

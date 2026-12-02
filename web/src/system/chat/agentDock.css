@@ -1,10 +1,69 @@
-.agent-dock {
-  --agent-ease: cubic-bezier(.22, 1, .36, 1);
-  position: relative; z-index: 45;
-  display: flex; align-items: flex-end; justify-content: center; gap: var(--agent-gap);
-  min-height: calc(var(--agent-size) + var(--agent-inset));
+.agent-dock-shell {
+  position: relative;
+  z-index: 45;
   width: 100%;
 }
+.agent-dock-shell:not(.desktop) {
+  --agent-size: min(clamp(56px, 16.5vw, 64px), 18vw);
+}
+.agent-dock {
+  --agent-ease: cubic-bezier(.22, 1, .36, 1);
+  position: relative;
+  display: flex; align-items: flex-end; justify-content: center; gap: var(--agent-gap);
+  height: calc(var(--agent-size) + 2 * var(--agent-inset));
+  width: 100%;
+  transition: height .38s var(--agent-ease);
+}
+.agent-dock.is-minimized { height: 0; }
+.agent-dock:not(.desktop) .agent-orb {
+  position: absolute;
+  z-index: 40;
+  right: calc((20% - var(--agent-size)) / 2);
+  bottom: 0;
+  border: 1px solid var(--mobile-dock-orb-edge, var(--line));
+  background-color: var(--mobile-dock-orb-surface, var(--bg-1));
+  box-shadow: 0 4px 11px #234c3725;
+  touch-action: none;
+}
+.agent-dock.is-minimized .agent-orb {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(14px) scale(.9, .72);
+}
+.agent-dock-restore {
+  position: absolute;
+  z-index: 46;
+  inset: auto 0 -10px;
+  display: grid;
+  place-items: center;
+  height: 32px;
+  touch-action: none;
+}
+.agent-dock-restore > span {
+  pointer-events: none;
+  width: min(calc(136px * var(--agent-scale)), 60%);
+  height: calc(5px * var(--agent-scale));
+  border-radius: 5px;
+  background: var(--text-0);
+  opacity: .4;
+  transition: width .2s ease, opacity .2s ease;
+}
+.desktop > .agent-dock-restore { bottom: -3px; }
+.desktop > .agent-dock-restore:is(:hover, :focus-visible) > span {
+  width: min(calc(160px * var(--agent-scale)), 60%);
+  opacity: .7;
+}
+.agent-dock-line-enter-active,
+.agent-dock-line-leave-active {
+  transition: opacity .22s ease, transform .34s cubic-bezier(.22, 1, .36, 1);
+}
+.agent-dock-line-enter-from,
+.agent-dock-line-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+.agent-dock-line-leave-active { pointer-events: none; }
 .agent-dock.is-quick, .agent-dock.is-chat { translate: 0 calc(-1 * var(--agent-keyboard)); }
 .dock-slot { position: relative; flex: 1; min-width: 0; }
 .desktop .dock-slot { flex: 0 0 auto; }
@@ -16,6 +75,8 @@
   margin-bottom: var(--agent-inset); border-radius: 50%; overflow: hidden;
   background: var(--bg-1) url('/icons/icon-192.png') center / contain no-repeat;
   box-shadow: 0 2px 5px #1c334225, 0 7px 16px #21334920;
+  transform-origin: center bottom;
+  transition: opacity .22s, transform .38s var(--agent-ease), visibility .38s;
 }
 .agent-orb:has(button:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
 .direction, .orb-center { position: absolute; inset: 0; }
@@ -32,6 +93,7 @@
   transition: width .3s var(--agent-ease), opacity .2s, translate .28s var(--agent-ease), visibility .3s;
 }
 .is-quick .quick-slot { opacity: 1; visibility: visible; pointer-events: auto; }
+.agent-dock:not(.desktop) .quick-slot { right: auto; left: 0; width: calc(80% - 4px); }
 .desktop.is-quick .quick-slot {
   width: min(630px, calc(50vw + 50% - (var(--agent-size) + var(--agent-gap)) / 2 - 12px));
 }
@@ -71,5 +133,7 @@
 }
 .agent-result button { color: var(--primary); font-size: 11px; margin-right: 10px; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
-  .agent-dialog, .quick-slot, .app-dock { transition: none; }
+  .agent-dialog, .quick-slot, .app-dock, .agent-dock,
+  .agent-orb, .agent-dock-restore > span,
+  .agent-dock-line-enter-active, .agent-dock-line-leave-active { transition: none; }
 }

@@ -2,31 +2,17 @@
 import { ChevronDown } from 'lucide-vue-next'
 import { useDockContext } from './dockContext'
 import DockIndicator from './DockIndicator.vue'
-const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capacity, pillWidth, paged, pages, pageCount, scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, allApps, expandedHeight, gridCols, gridRows, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage, openFromGrid, restoreIfMinimized, onTrackClick, onNavClick, gestureStart, gestureMove, headerGestureMove, menu } = useDockContext()
-const { computerDock, desktopSpacing } = useDockContext()
+const {
+  dockApps, resolveIcon, appTileStyle, capacity, pillWidth, paged, pages, pageCount,
+  scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, expandedHeight,
+  gridCols, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage,
+  openFromGrid, minimize, onTrackClick, onNavClick, menu, computerDock, desktopSpacing,
+} = useDockContext()
 </script>
 
 <template>
 <!-- 桌面端：58px 基准胶囊，由 DockBar 统一缩放。 -->
-  <div
-    class="relative z-40 w-full transition-[height] duration-300 ease-out"
-    :style="{ height: minimized ? '22px' : '74px' }"
-    @click="restoreIfMinimized"
-  >
-    <!-- 收窄态：iOS 式白线，点白线或 dock 区任意空白恢复 -->
-    <Transition name="dock-line">
-      <button
-        v-if="minimized"
-        type="button"
-        class="group absolute bottom-[7px] left-0 right-0 mx-auto flex h-5 w-[150px] cursor-pointer items-center justify-center"
-        title="恢复 Dock"
-        @click="minimized = false"
-      >
-        <!-- 注意：不能用 bg-ink-0/40（Tailwind 无法给 var() 颜色注入 alpha → 透明），用 opacity 实现 -->
-        <span class="h-[5px] w-[136px] rounded-full bg-ink-0 opacity-40 transition-all duration-200 group-hover:w-[160px] group-hover:opacity-70"></span>
-      </button>
-    </Transition>
-
+  <div class="relative z-40 h-full w-full">
     <Transition name="dock-min">
       <nav
         v-show="!minimized"
@@ -68,11 +54,7 @@ const { computerDock, desktopSpacing } = useDockContext()
                   @keydown.shift.f10.prevent="menu.show(app.id, $event)"
             >
               <span
-                class="flex h-9 w-9 items-center justify-center rounded-[30%] text-white"
-                :class="[
-                  app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-md shadow-brand/25' : '',
-                  isActive(app.route) ? 'ring-2 ring-brand/70' : '',
-                ]"
+                class="dock-tile flex h-9 w-9 items-center justify-center rounded-[30%] text-white"
                 :style="appTileStyle(app)"
               >
                 <component :is="resolveIcon(app.icon)" :size="18" />
@@ -138,11 +120,7 @@ const { computerDock, desktopSpacing } = useDockContext()
                   @keydown.shift.f10.prevent="menu.show(app.id, $event)"
                 >
                   <span
-                    class="flex h-9 w-9 items-center justify-center rounded-[30%] text-white"
-                    :class="[
-                      app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-md shadow-brand/25' : '',
-                      isActive(app.route) ? 'ring-2 ring-brand/70' : '',
-                    ]"
+                    class="dock-tile flex h-9 w-9 items-center justify-center rounded-[30%] text-white"
                     :style="appTileStyle(app)"
                   >
                     <component :is="resolveIcon(app.icon)" :size="18" />
@@ -155,13 +133,16 @@ const { computerDock, desktopSpacing } = useDockContext()
         </div>
 
         <!-- 收窄触发区：dock 内部下方，悬停浮现向下箭头提示 -->
-        <div
-          class="group/minzone absolute inset-x-0 bottom-0 flex h-3 cursor-pointer items-end justify-center"
+        <button
+          type="button"
+          class="minimize-dock group/minzone absolute inset-x-0 bottom-0 flex h-3 cursor-pointer items-end justify-center"
           title="收起 Dock"
-          @click.stop="minimized = true"
+          aria-label="收起 Dock"
+          :tabindex="expanded ? -1 : undefined"
+          @click.stop="minimize"
         >
-          <ChevronDown :size="12" class="mb-px text-ink-2 opacity-0 transition-opacity duration-200 group-hover/minzone:opacity-100" />
-        </div>
+          <ChevronDown :size="12" aria-hidden="true" class="pointer-events-none mb-px text-ink-2 opacity-0 transition-opacity duration-200 group-hover/minzone:opacity-100 group-focus-visible/minzone:opacity-100" />
+        </button>
       </div>
 
       <!-- 展开层：全部应用网格（与移动端同款） -->
@@ -208,6 +189,7 @@ const { computerDock, desktopSpacing } = useDockContext()
                 :key="app.id"
                 type="button"
                 class="group relative flex flex-col items-center gap-1.5 cursor-pointer"
+                :aria-current="isActive(app.route) ? 'page' : undefined"
                 :aria-label="app.title"
                 :data-web-use-app="app.id"
                 @click="openFromGrid(app)"
@@ -216,11 +198,7 @@ const { computerDock, desktopSpacing } = useDockContext()
                 @keydown.shift.f10.prevent="menu.show(app.id, $event)"
               >
                 <span
-                  class="flex h-12 w-12 items-center justify-center rounded-[26%] text-white shadow-md transition-transform duration-micro group-active:scale-90"
-                  :class="[
-                    app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-brand/25' : '',
-                    isActive(app.route) ? 'ring-2 ring-brand/70' : '',
-                  ]"
+                  class="dock-tile flex h-12 w-12 items-center justify-center rounded-[26%] text-white transition-transform duration-micro group-active:scale-90"
                   :style="appTileStyle(app)"
                 >
                   <component :is="resolveIcon(app.icon)" :size="22" />

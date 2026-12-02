@@ -1,5 +1,5 @@
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { appTileStyle, registry, type AppMeta } from '../../registry/appRegistry'
 import { shellConfig } from '../../composables/useShellSync'
@@ -9,12 +9,12 @@ import { useDockMenu } from './useDockMenu'
 import { useToast } from '../../composables/useToast'
 import { detectPlatform } from '../../system/useInstallPrompt'
 
-export const MOBILE_DOCK_HEIGHT = 60
+const MOBILE_DOCK_ORDER = ['settings', 'chat', 'anka-jot', 'notes']
 
 // 基准图标仍为 36px；电脑缩放后为 24px，图标净间距 8px、两侧留白 10px。
 const desktopSpacing = { icon: 36, gap: 12, padding: 15, border: 2 }
 
-export function useDock(props: { readonly desktop?: boolean; readonly reservedWidth?: number }) {
+export function useDock(props: { readonly desktop?: boolean; readonly reservedWidth?: number }, minimized: Ref<boolean>) {
 
 
 const route = useRoute()
@@ -26,8 +26,12 @@ const { apps, dockApps, resolveIcon } = registry
 const computerDock = computed(() => Boolean(props.desktop) && detectPlatform() === 'desktop')
 const dockScale = computed(() => computerDock.value ? 2 / 3 : 1)
 
-// 手机 dock 每页槽位数（内核 /api/config 下发；M17.10 共享态，settings 变更即时生效）
-const maxVisible = computed(() => shellConfig.value.mobile_dock_max ?? 5)
+const mobileShortcuts = computed(() => {
+  const limit = Math.max(1, Math.min(4, shellConfig.value.mobile_dock_max ?? 4))
+  const preferred = MOBILE_DOCK_ORDER.flatMap(id => dockApps.value.filter(app => app.id === id))
+  const remaining = dockApps.value.filter(app => !MOBILE_DOCK_ORDER.includes(app.id))
+  return [...preferred, ...remaining].slice(0, limit)
+})
 
 // ---- 每页容量：桌面完全按浏览器宽度测算，尽可能多展示 ---------------------------
 // 宽度与容量都按同一套间距计算，电脑放宽留白；iPad 保留原来的 42px 槽位。
@@ -43,29 +47,15 @@ onMounted(() => {
 })
 
 const scroller = ref<HTMLElement | null>(null)
-const mobileRowWidth = ref(Infinity)
-watch(scroller, (row, _, onCleanup) => {
-  if (!row || props.desktop) return
-  const observer = new ResizeObserver(([entry]) => {
-    const width = entry.contentRect.width
-    // 收窄时滚动区不可见，保留收窄前的容量。
-    if (width > 0) mobileRowWidth.value = width
-  })
-  observer.observe(row)
-  onCleanup(() => observer.disconnect())
-}, { flush: 'post' })
-
 const maxWidthPx = computed(() => Math.min(
   Math.round(winWidth.value * 0.92), MAX_DOCK_W,
   Math.floor((winWidth.value - (props.reservedWidth ?? 0) - 24) / dockScale.value),
 ))
 const capacity = computed(() =>
-  props.desktop
-    ? Math.max(3, Math.floor(computerDock.value
-      ? (maxWidthPx.value - desktopSpacing.padding * 2 - desktopSpacing.border + desktopSpacing.gap)
-        / (desktopSpacing.icon + desktopSpacing.gap)
-      : (maxWidthPx.value - 24) / 42))
-    : Math.max(1, Math.min(maxVisible.value, Math.floor(mobileRowWidth.value / 40))),
+  Math.max(3, Math.floor(computerDock.value
+    ? (maxWidthPx.value - desktopSpacing.padding * 2 - desktopSpacing.border + desktopSpacing.gap)
+      / (desktopSpacing.icon + desktopSpacing.gap)
+    : (maxWidthPx.value - 24) / 42)),
 )
 
 // 胶囊宽度必须显式计算：内容层全部 absolute inset-0（高度过渡交叉淡化），
@@ -113,18 +103,27 @@ function isActive(path: string) {
 }
 function open(app: AppMeta) {
   if (menu.consumeLongPress(app.id)) return
+  if (!props.desktop) expanded.value = false
   void navigation.switchApp(app.id).catch(error => warn(String(error.message ?? error)))
 }
 
-// ---- 全部应用：dock 向上拉伸展开（半屏，竖向分页） ---------------------------
+// ---- 全部应用：移动端独立抽屉，桌面端半屏分页 -------------------------------
 const expanded = ref(false)
 const unregisterBack = navigation.registerOverlay({
   canGoBack: () => expanded.value,
   back: () => { expanded.value = false },
 })
 // 收窄态：dock 缩成一根 iOS 式白线（下滑手势或点底边触发，点白线/空白恢复）
-const minimized = ref(false)
+watch(() => dockApps.value.length, count => { if (!count) minimized.value = false })
 const allApps = computed(() => [...apps].sort((a, b) => a.order - b.order))
+const mobileDrawerApps = computed(() => {
+  const shortcuts = new Set(mobileShortcuts.value.map(app => app.id))
+  return allApps.value.filter(app => !shortcuts.has(app.id))
+})
+watch(() => props.desktop, () => {
+  expanded.value = false
+  minimized.value = false
+})
 const expandedHeight = computed(() => Math.min(Math.round(window.innerHeight * 0.5), 520))
 const gridCols = computed(() => (props.desktop ? 6 : 5))
 
@@ -163,9 +162,9 @@ function openFromGrid(app: AppMeta) {
   expanded.value = false
 }
 
-// 收窄态恢复：点白线、dock 区任意空白均可
-function restoreIfMinimized() {
-  if (minimized.value) minimized.value = false
+function minimize() {
+  expanded.value = false
+  minimized.value = true
 }
 
 // 交互（桌面）：顶轨点圆点 = 跳页、点空白 = 展开；点胶囊左右 22% 空白 = 翻页
@@ -186,41 +185,33 @@ function onNavClick(e: MouseEvent) {
   }
 }
 
-// 手势状态机（移动端）：一次触摸（touchstart→touchend）只允许触发一个状态迁移。
-// gestureDone 消费标记是关键——没有它，下滑收起展开态的同一根手指会继续冒泡到
-// nav 级手势，造成"展开→dock→收纳线"一次滑动连锁两级跳。
-// 链路：dock ⇄ 上滑/下滑 ⇄ 展开应用 / 收纳线
-let startY = 0
-let gestureDone = false
-function gestureStart(e: TouchEvent) {
-  startY = e.touches[0].clientY
-  gestureDone = false
+// 单次触摸只切换一档。抽屉内容区的竖向滚动留给应用列表。
+let touchStart: { x: number; y: number } | undefined
+function gestureStart(event: TouchEvent) {
+  const touch = event.touches[0]
+  touchStart = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : undefined
 }
-function gestureMove(e: TouchEvent) {
-  if (gestureDone) return
-  if (expanded.value) return // 展开态的收起只认把手（headerGestureMove），网格滑动归网格
-  const dy = e.touches[0].clientY - startY
+function verticalSwipe(event: TouchEvent) {
+  if (!touchStart || event.touches.length !== 1) return 0
+  const touch = event.touches[0]
+  const dy = touch.clientY - touchStart.y
+  if (Math.abs(dy) < 28 || Math.abs(dy) < Math.abs(touch.clientX - touchStart.x) * 1.2) return 0
+  touchStart = undefined
+  return dy
+}
+function gestureMove(event: TouchEvent) {
+  if (expanded.value) return
+  const dy = verticalSwipe(event)
   if (minimized.value) {
-    if (dy < -48) {
-      minimized.value = false
-      gestureDone = true
-    }
-    return
-  }
-  if (dy < -48) {
+    if (dy < 0) minimized.value = false
+  } else if (dy < 0) {
     expanded.value = true
-    gestureDone = true
-  } else if (dy > 48) {
-    minimized.value = true
-    gestureDone = true
+  } else if (dy > 0) {
+    minimize()
   }
 }
-function headerGestureMove(e: TouchEvent) {
-  if (gestureDone || !expanded.value) return
-  if (e.touches[0].clientY - startY > 48) {
-    expanded.value = false
-    gestureDone = true
-  }
+function headerGestureMove(event: TouchEvent) {
+  if (expanded.value && verticalSwipe(event) > 0) expanded.value = false
 }
 
 function onKey(e: KeyboardEvent) {
@@ -238,5 +229,5 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
 })
 
-return { computerDock, dockScale, desktopSpacing, apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capacity, pillWidth, paged, pages, pageCount, scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, allApps, expandedHeight, gridCols, gridRows, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage, openFromGrid, restoreIfMinimized, onTrackClick, onNavClick, gestureStart, gestureMove, headerGestureMove, menu }
+return { computerDock, dockScale, desktopSpacing, apps, dockApps, resolveIcon, appTileStyle, mobileShortcuts, mobileDrawerApps, maxWidthPx, capacity, pillWidth, paged, pages, pageCount, scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, allApps, expandedHeight, gridCols, gridRows, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage, openFromGrid, minimize, onTrackClick, onNavClick, gestureStart, gestureMove, headerGestureMove, menu }
 }

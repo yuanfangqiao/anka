@@ -115,11 +115,17 @@ try {
     page.on('console', msg => console.log('[browser]', msg.text()))
     page.on('framenavigated', frame => console.log('[url]', frame.url()))
   }
+  const openDrawer = () => page.getByRole('button', { name: '展开全部应用' }).click()
+  const demo2Entry = page.getByRole('button', { name: 'demo2', exact: true })
+  const openDemo2 = async () => {
+    if (!await demo2Entry.isVisible()) await openDrawer()
+    await demo2Entry.click()
+  }
   const navigate = async (method, ...args) => {
     // A reload no longer eagerly executes every plugin. Open the test control app only when needed.
     if (!await page.evaluate(() => Boolean(window.__ankaNavigation))) {
       const previous = new URL(page.url())
-      await page.getByRole('button', { name: 'demo2', exact: true }).first().click()
+      await openDemo2()
       await page.waitForFunction(() => Boolean(window.__ankaNavigation))
       await page.evaluate(path => window.__navigationContexts.demo2.apps.open(new URL(path, location.origin).pathname.split('/')[1], path),
         previous.pathname + previous.search + previous.hash)
@@ -158,7 +164,7 @@ try {
     assert.equal(await game.locator('button').innerText(), '游戏进行中')
   }
   console.log('PASS 横竖屏、639/640px 断点与桌面切换保留应用及游戏 iframe 状态')
-  await page.getByRole('button', { name: 'demo2', exact: true }).first().click()
+  await openDemo2()
   await checkPath('/demo2')
   const initialLength = await page.evaluate(() => history.length)
   await back()
@@ -199,11 +205,11 @@ try {
   await back()
   await checkPath('/settings')
   await page.reload()
-  await page.getByRole('button', { name: 'demo2', exact: true }).first().waitFor()
+  await page.getByRole('button', { name: 'demo1', exact: true }).waitFor()
   assert.equal(await page.evaluate(() => history.length), initialLength)
   await navigate('replace', '/settings/client')
   await page.reload()
-  await page.getByRole('button', { name: 'demo2', exact: true }).first().waitFor()
+  await page.getByRole('button', { name: 'demo1', exact: true }).waitFor()
   await back()
   await checkPath('/settings')
   console.log('PASS 控制台内部返回、深链刷新与历史边界复用')
@@ -220,7 +226,7 @@ try {
   await page.getByRole('button', { name: '搜索文字、语音、OCR…', exact: true }).click()
   await checkPath('/anka-jot#/search')
   await page.reload()
-  await page.getByRole('button', { name: 'demo2', exact: true }).first().waitFor()
+  await page.getByRole('button', { name: 'demo1', exact: true }).waitFor()
   await back()
   await checkPath('/anka-jot#/home')
   console.log('PASS Jot 内部返回、应用切回与深链刷新恢复')
@@ -250,14 +256,16 @@ try {
     window.__ankaNavigation.register({ appId: 'demo2', canGoBack: () => true,
       back: () => { window.__oldCalls++ }, priority: 100 })
   })
+  await openDrawer()
+  await demo2Entry.waitFor()
   removedApps.add('demo2')
   shellSocket.send(JSON.stringify({ type: 'plugins-changed', action: 'uninstall', name: 'demo2' }))
   await page.waitForFunction(() => window.__fixtureTeardowns === 1)
   await page.waitForFunction(() => !document.querySelector('button[aria-label="demo2"]'))
   removedApps.delete('demo2')
   shellSocket.send(JSON.stringify({ type: 'plugins-changed', action: 'install', name: 'demo2' }))
-  await page.getByRole('button', { name: 'demo2', exact: true }).first().waitFor()
-  await navigate('switchApp', 'demo2')
+  await demo2Entry.click()
+  await checkPath('/demo2')
   await back()
   assert.equal(await page.evaluate(() => window.__oldCalls), 0)
   console.log('PASS 实际卸载 teardown、清理返回处理器与重新安装')

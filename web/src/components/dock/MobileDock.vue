@@ -1,193 +1,239 @@
 <script setup lang="ts">
-import { ChevronDown } from 'lucide-vue-next'
+import { nextTick, ref } from 'vue'
+import { ChevronDown, ChevronUp } from 'lucide-vue-next'
 import { useDockContext } from './dockContext'
-import { MOBILE_DOCK_HEIGHT } from './useDock'
 import DockIndicator from './DockIndicator.vue'
-const { apps, dockApps, resolveIcon, appTileStyle, maxVisible, maxWidthPx, capacity, pillWidth, paged, pages, pageCount, scroller, pageIndex, onScroll, goPage, isActive, open, expanded, minimized, allApps, expandedHeight, gridCols, gridRows, gridPages, gridPageCount, gridScroller, gridPageIndex, onGridScroll, goGridPage, openFromGrid, restoreIfMinimized, onTrackClick, onNavClick, gestureStart, gestureMove, headerGestureMove, menu } = useDockContext()
+
+const {
+  mobileShortcuts, mobileDrawerApps, expanded, minimized, isActive, resolveIcon,
+  appTileStyle, open, openFromGrid, minimize, gestureStart, gestureMove, headerGestureMove, menu,
+} = useDockContext()
+
+const expandButton = ref<HTMLButtonElement>()
+const drawerHandle = ref<HTMLButtonElement>()
+
+async function setExpanded(value: boolean, event: MouseEvent) {
+  expanded.value = value
+  if (event.detail !== 0) return
+  await nextTick()
+  const target = value ? drawerHandle.value : expandButton.value
+  target?.focus({ preventScroll: true })
+}
 </script>
 
 <template>
-<!-- 移动端：三行同轴胶囊，由 DockBar 统一缩放。 -->
-  <div
-    v-if="dockApps.length"
-    class="relative z-40 w-full transition-[height] duration-300 ease-out"
-    :style="{ height: (minimized ? 22 : MOBILE_DOCK_HEIGHT) + 'px' }"
-    @click="restoreIfMinimized"
-    @touchstart.passive="gestureStart"
-    @touchmove.passive="gestureMove"
-  >
-    <!-- 收窄态：iOS 式白线，点白线或 dock 区任意空白恢复 -->
-    <Transition name="dock-line">
+  <Transition name="dock-min">
+    <nav
+      v-show="!minimized"
+      class="mobile-bar absolute inset-x-0 bottom-0"
+      aria-label="应用 Dock"
+      :inert="minimized"
+      @touchstart.passive="gestureStart"
+      @touchmove.passive="gestureMove"
+    >
+      <div class="mobile-pill" aria-hidden="true"></div>
+      <div class="mobile-shortcuts">
+        <button
+          v-for="app in mobileShortcuts"
+          :key="app.id"
+          type="button"
+          class="mobile-shortcut relative flex items-center justify-center"
+          :aria-current="isActive(app.route) ? 'page' : undefined"
+          :aria-label="app.title"
+          :data-web-use-app="app.id"
+          @click="open(app)"
+          @contextmenu.prevent.stop="menu.show(app.id, $event)"
+          @pointerdown="menu.startPress(app.id, $event)"
+          @pointerup="menu.endPress"
+          @pointercancel="menu.endPress"
+          @pointermove="menu.movePress"
+          @keydown.shift.f10.prevent="menu.show(app.id, $event)"
+        >
+          <span
+            class="dock-tile flex size-[34px] shrink-0 items-center justify-center rounded-[10px] text-white transition-transform duration-micro active:scale-90"
+            :style="appTileStyle(app)"
+          >
+            <component :is="resolveIcon(app.icon)" :size="19" :stroke-width="1.8" />
+          </span>
+          <DockIndicator :app-id="app.id" :active="isActive(app.route)" class="absolute left-1/2 top-[calc(50%+20px)] -translate-x-1/2" />
+        </button>
+      </div>
       <button
-        v-if="minimized"
+        v-show="!expanded"
+        ref="expandButton"
         type="button"
-        class="group absolute bottom-[8px] left-0 right-0 mx-auto flex h-5 w-[150px] cursor-pointer items-center justify-center"
-        title="恢复 Dock"
-        @click="minimized = false"
+        class="mobile-dock-control expand-dock"
+        title="全部应用"
+        aria-label="展开全部应用"
+        aria-controls="mobile-app-drawer"
+        :aria-expanded="expanded"
+        @click="setExpanded(true, $event)"
       >
-        <!-- 注意：不能用 bg-ink-0/40（Tailwind 无法给 var() 颜色注入 alpha → 透明），用 opacity 实现 -->
-        <span class="h-[5px] w-[136px] rounded-full bg-ink-0 opacity-40 transition-all duration-200 group-hover:w-[160px] group-hover:opacity-70"></span>
+        <ChevronUp :size="15" :stroke-width="1.8" aria-hidden="true" />
       </button>
-    </Transition>
-
-    <Transition name="dock-min">
-      <nav
-        v-show="!minimized"
-        class="glass-panel absolute inset-x-0 bottom-0 overflow-hidden rounded-[26px] shadow-card transition-[height] duration-300 ease-out"
-        :style="{ height: (expanded ? expandedHeight : MOBILE_DOCK_HEIGHT) + 'px' }"
-        aria-label="应用 Dock"
-        @touchstart.passive="gestureStart"
-        @touchmove.passive="gestureMove"
+      <button
+        type="button"
+        class="mobile-dock-control minimize-dock"
+        title="收起 Dock"
+        aria-label="收起 Dock"
+        @click="minimize"
       >
-      <!-- 图标与状态标记垂直居中，翻页和收窄的触发区不参与行高分配。 -->
-      <div
-        class="absolute inset-0 flex flex-col px-1.5 transition-opacity duration-200"
-        :class="expanded ? 'pointer-events-none opacity-0' : 'opacity-100'"
-      >
-        <!-- 顶轨：点圆点跳页，点空白向上展开（与桌面端一致；触屏另有上滑手势） -->
-        <div
-          v-if="pageCount > 1"
-          class="absolute inset-x-0 top-0 z-10 flex h-[9px] cursor-pointer items-start justify-center gap-1.5 pt-0.5"
-          @click="onTrackClick"
-        >
-          <button
-            v-for="i in pageCount"
-            :key="i"
-            type="button"
-            class="h-1.5 rounded-full transition-all duration-micro cursor-pointer"
-            :class="i - 1 === pageIndex ? 'w-4 bg-gradient-to-r from-brand to-brand-cyan' : 'w-1.5 bg-line'"
-            :aria-label="`Dock 第 ${i} 页`"
-            @click="goPage(i - 1)"
-          ></button>
-        </div>
-
-        <div
-          ref="scroller"
-          class="dock-scroll flex flex-1 snap-x snap-mandatory overflow-x-auto overscroll-contain"
-          @scroll.passive="onScroll"
-        >
-          <div
-            v-for="(page, pi) in pages"
-            :key="pi"
-            class="grid h-full w-full shrink-0 snap-start"
-            :style="{ gridTemplateColumns: `repeat(${capacity}, 1fr)` }"
-          >
-            <button
-              v-for="app in page"
-              :key="app.id"
-              type="button"
-              class="relative flex flex-col items-center justify-center gap-[3px] cursor-pointer"
-              :aria-current="isActive(app.route) ? 'page' : undefined"
-              :aria-label="app.title"
-              :data-web-use-app="app.id"
-              @click="open(app)"
-              @contextmenu.prevent.stop="menu.show(app.id, $event)"
-              @pointerdown="menu.startPress(app.id, $event)" @pointerup="menu.endPress" @pointercancel="menu.endPress" @pointermove="menu.movePress"
-              @keydown.shift.f10.prevent="menu.show(app.id, $event)"
-            >
-              <span
-                class="flex size-[34px] items-center justify-center rounded-[30%] text-white transition-transform duration-micro active:scale-90"
-                :class="[
-                  app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-md shadow-brand/25' : '',
-                  isActive(app.route) ? 'ring-2 ring-brand/70' : '',
-                ]"
-                :style="appTileStyle(app)"
-              >
-                <component :is="resolveIcon(app.icon)" :size="19" />
-              </span>
-              <DockIndicator :app-id="app.id" :active="isActive(app.route)" />
-            </button>
-          </div>
-        </div>
-
-        <!-- 收窄触发区：dock 内部下方，悬停浮现向下箭头提示 -->
-        <div
-          class="group/minzone absolute inset-x-0 bottom-0 flex h-[9px] cursor-pointer items-end justify-center"
-          title="收起 Dock"
-          @click.stop="minimized = true"
-        >
-          <ChevronDown :size="12" class="pointer-events-none mb-px text-ink-2 opacity-0 transition-opacity duration-200 group-hover/minzone:opacity-100" />
-        </div>
-      </div>
-
-      <!-- 展开层：半屏全部应用网格，装不下时上下翻页（左侧竖向进度点） -->
-      <div
-        class="absolute inset-0 flex flex-col pb-2 transition-opacity duration-200"
-        :class="expanded ? 'opacity-100' : 'pointer-events-none opacity-0'"
-      >
-        <!-- 把手：下滑收起（无标题、无关闭按钮，手势即全部） -->
-        <div
-          class="flex h-7 shrink-0 items-start justify-center pt-2"
-          @touchstart.passive="gestureStart"
-          @touchmove.passive="headerGestureMove"
-        >
-          <div class="h-1 w-10 rounded-full bg-line" aria-hidden="true"></div>
-        </div>
-
-        <div class="relative min-h-0 flex-1 pl-4 pr-3">
-          <div
-            v-if="gridPageCount > 1"
-            class="absolute left-0 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5"
-          >
-            <button
-              v-for="i in gridPageCount"
-              :key="i"
-              type="button"
-              class="w-1.5 rounded-full transition-all duration-micro cursor-pointer"
-              :class="i - 1 === gridPageIndex ? 'h-4 bg-gradient-to-b from-brand to-brand-cyan' : 'h-1.5 bg-line'"
-              :aria-label="`应用第 ${i} 页`"
-              @click="goGridPage(i - 1)"
-            ></button>
-          </div>
-
-          <div
-            ref="gridScroller"
-            class="grid-scroll h-full snap-y snap-mandatory overflow-y-auto overscroll-contain"
-            @scroll.passive="onGridScroll"
-          >
-            <div
-              v-for="(page, pi) in gridPages"
-              :key="pi"
-              class="grid h-full snap-start content-start gap-x-2 gap-y-5"
-              :style="{ gridTemplateColumns: `repeat(${gridCols}, minmax(0, 1fr))` }"
-            >
-              <button
-                v-for="app in page"
-                :key="app.id"
-                type="button"
-                class="group relative flex flex-col items-center gap-1.5 cursor-pointer"
-                :aria-label="app.title"
-                :data-web-use-app="app.id"
-                @click="openFromGrid(app)"
-                @contextmenu.prevent.stop="menu.show(app.id, $event)"
-                @pointerdown="menu.startPress(app.id, $event)" @pointerup="menu.endPress" @pointercancel="menu.endPress" @pointermove="menu.movePress"
-                @keydown.shift.f10.prevent="menu.show(app.id, $event)"
-              >
-                <span
-                  class="relative flex aspect-square w-12 max-w-full items-center justify-center rounded-[26%] text-white shadow-md transition-transform duration-micro group-active:scale-90"
-                  :class="[
-                    app.system ? 'bg-gradient-to-br from-brand to-brand-cyan shadow-brand/25' : '',
-                    isActive(app.route) ? 'ring-2 ring-brand/70' : '',
-                  ]"
-                  :style="appTileStyle(app)"
-                >
-                  <component :is="resolveIcon(app.icon)" :size="22" />
-                  <DockIndicator :app-id="app.id" :active="isActive(app.route)" class="absolute -bottom-[5px] left-1/2 -translate-x-1/2" />
-                </span>
-                <span
-                  class="w-full truncate text-center text-[11px] leading-tight"
-                  :class="isActive(app.route) ? 'font-medium text-ink-0' : 'text-ink-1'"
-                >
-                  {{ app.title }}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+        <ChevronDown :size="15" :stroke-width="1.8" aria-hidden="true" />
+      </button>
     </nav>
-    </Transition>
-  </div>
+  </Transition>
+
+  <Transition name="dock-drawer">
+    <section
+      v-if="expanded"
+      id="mobile-app-drawer"
+      class="mobile-drawer glass-panel absolute inset-x-0 rounded-[26px] shadow-card"
+      aria-labelledby="mobile-app-drawer-title"
+    >
+      <header
+        class="mobile-drawer-header"
+        @touchstart.passive="gestureStart"
+        @touchmove.passive="headerGestureMove"
+      >
+        <button
+          ref="drawerHandle"
+          type="button"
+          class="mobile-drawer-handle"
+          aria-label="折叠应用"
+          @click="setExpanded(false, $event)"
+        >
+          <span aria-hidden="true"></span>
+        </button>
+        <h2 id="mobile-app-drawer-title" class="text-lg font-semibold text-ink-0">全部应用</h2>
+      </header>
+      <div v-if="mobileDrawerApps.length" class="mobile-drawer-scroll">
+        <div class="mobile-drawer-grid">
+          <button
+            v-for="app in mobileDrawerApps"
+            :key="app.id"
+            type="button"
+            class="group flex min-w-0 flex-col items-center gap-1.5"
+            :aria-current="isActive(app.route) ? 'page' : undefined"
+            :aria-label="app.title"
+            :data-web-use-app="app.id"
+            @click="openFromGrid(app)"
+            @contextmenu.prevent.stop="menu.show(app.id, $event)"
+            @pointerdown="menu.startPress(app.id, $event)"
+            @pointerup="menu.endPress"
+            @pointercancel="menu.endPress"
+            @pointermove="menu.movePress"
+            @keydown.shift.f10.prevent="menu.show(app.id, $event)"
+          >
+            <span
+              class="dock-tile mobile-drawer-tile relative flex aspect-square items-center justify-center rounded-[26%] text-white transition-transform duration-micro group-active:scale-90"
+              :style="appTileStyle(app)"
+            >
+              <component :is="resolveIcon(app.icon)" :size="22" :stroke-width="1.8" />
+              <DockIndicator :app-id="app.id" :active="isActive(app.route)" class="absolute -bottom-[5px] left-1/2 -translate-x-1/2" />
+            </span>
+            <span class="w-full truncate text-center text-[11px] text-ink-1" :title="app.title">{{ app.title }}</span>
+          </button>
+        </div>
+      </div>
+      <p v-else class="px-4 pb-1 text-sm text-ink-2">暂无其他应用</p>
+    </section>
+  </Transition>
 </template>
 
 <style scoped src="./dock.css"></style>
+<style scoped>
+.mobile-bar {
+  --control-height: 24px;
+  --control-inset: calc((var(--agent-size) - 34px) / 2 - 4px);
+  height: var(--agent-size);
+  transform-origin: center bottom;
+  touch-action: none;
+}
+.mobile-pill {
+  position: absolute;
+  inset: 0 calc(20% + 4px) 0 0;
+  border: 1px solid var(--mobile-dock-edge, var(--line));
+  border-radius: 25px;
+  background: var(--mobile-dock-surface, var(--glass));
+  box-shadow: 0 8px 23px #253d3020, 0 2px 4px #253d300a;
+  pointer-events: none;
+}
+.mobile-shortcuts {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 80%;
+  height: 100%;
+}
+.mobile-dock-control {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  justify-content: center;
+  width: min(62px, 20%);
+  height: var(--control-height);
+  border-radius: 8px;
+  color: var(--mobile-dock-control);
+}
+.mobile-dock-control > svg { width: 15px; height: 10px; pointer-events: none; }
+.mobile-dock-control:hover, .mobile-dock-control:focus-visible { color: var(--text-0); }
+.expand-dock {
+  top: calc(var(--control-inset) - var(--control-height));
+  align-items: flex-end;
+}
+.minimize-dock {
+  bottom: calc(var(--control-inset) - var(--control-height));
+  align-items: flex-start;
+}
+.mobile-drawer {
+  bottom: calc(var(--agent-size) + 10px);
+  padding: 0 0 14px;
+  border: 0;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  background: var(--bg-1);
+  transform-origin: center bottom;
+}
+.mobile-drawer-header { padding: 0 16px 12px; touch-action: none; }
+.mobile-drawer-handle {
+  display: grid;
+  place-items: center;
+  width: 78px;
+  height: 24px;
+  margin: 0 auto 4px;
+}
+.mobile-drawer-handle > span {
+  width: 32px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--text-2);
+  opacity: .55;
+}
+.mobile-drawer-scroll {
+  max-height: max(74px, calc(var(--agent-viewport) - var(--agent-size) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 130px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.mobile-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  row-gap: 9px;
+  padding: 4px 0 2px;
+}
+.mobile-drawer-tile { width: min(80%, clamp(34px, 10vw, 42px)); }
+.dock-drawer-enter-active, .dock-drawer-leave-active {
+  transition: opacity .22s ease, transform .4s cubic-bezier(.22, 1, .36, 1);
+}
+.dock-drawer-enter-from, .dock-drawer-leave-to {
+  opacity: 0;
+  transform: translateY(20px) scale(.96, .87);
+}
+.dock-drawer-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dock-drawer-enter-active, .dock-drawer-leave-active,
+  .dock-min-enter-active, .dock-min-leave-active { transition: none; }
+}
+</style>

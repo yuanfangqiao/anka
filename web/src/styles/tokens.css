@@ -8,6 +8,8 @@
   --text-2: #6b7488;
   --primary: #5b8cff;
   --primary-2: #7aa7ff;
+  --dock-selection: #8fb1a8;
+  --mobile-dock-control: #a2b9b0;
   --cyan: #3ddad7;
   --ok: #35c88a;
   --warn: #f5b84d;
@@ -26,6 +28,12 @@
   --text-2: #8a93a6;
   --primary: #3f6ef2;
   --primary-2: #5b8cff;
+  --dock-selection: #3f7168;
+  --mobile-dock-control: #56736a;
+  --mobile-dock-surface: #fffffc;
+  --mobile-dock-edge: #cbd8cf;
+  --mobile-dock-orb-surface: #eff6ed;
+  --mobile-dock-orb-edge: #c6d5c8;
   --cyan: #0fb5b2;
   --ok: #1ea86b;
   --warn: #d9931b;

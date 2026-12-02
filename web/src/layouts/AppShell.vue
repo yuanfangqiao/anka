@@ -67,8 +67,8 @@ watch(isMobile, (mobile) => {
       class="shrink-0"
       :class="isMobile ? 'mx-auto pt-2' : 'flex justify-center'"
       :style="isMobile ? {
-        width: 'min(calc(100% - 24px), max(85%, 296px))',
-        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
+        width: 'min(calc(100% - 24px), 90%)',
+        paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 18px)',
       } : undefined"
     >
       <AgentDock :desktop="!isMobile" />
